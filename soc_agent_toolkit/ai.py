@@ -5,15 +5,13 @@ OpenAI chat completions protocol: OpenAI, Google Gemini, Groq, OpenRouter,
 DeepSeek, a local Ollama, or any server given by URL.
 
 Which provider is used, first match wins:
-  1. SOC_AI_PROVIDER, 2. the choice saved by ``soc-agent setup`` or ``model``,
-  3. Claude, when its key is set.
-A key for another service that happens to be in the environment is never enough
-to send log data there: that provider has to be chosen.
+  1. SOC_AI_PROVIDER, 2. the choice saved by ``soc-agent setup`` or ``model``.
+An API key that happens to be in the environment is never enough to send log
+data to that service: a provider has to be chosen.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import time
@@ -23,7 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, settings
+from . import config, network, settings
 from .logging_setup import get_logger
 
 try:
@@ -35,6 +33,7 @@ logger = get_logger(__name__)
 
 MAX_TOKENS = 16_000
 _RETRIES = 2
+_CLAUDE_URL = "https://api.anthropic.com"
 
 
 class AIError(RuntimeError):
@@ -77,7 +76,12 @@ class Selection:
     @property
     def is_local(self) -> bool:
         """True when requests stay on this machine."""
-        return bool(self.base_url) and _is_loopback(urlsplit(self.base_url or "").hostname)
+        return network.is_loopback(self.base_url)
+
+    @property
+    def destination(self) -> str:
+        """Where requests go, for the user to read."""
+        return f"{self.provider.label} ({urlsplit(self.base_url or _CLAUDE_URL).hostname})"
 
     def problem(self) -> str | None:
         """What is missing before this provider can be used."""
@@ -93,22 +97,11 @@ class Selection:
         return None
 
 
-def _is_loopback(host: str | None) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host or "").is_loopback
-    except ValueError:
-        return False
-
-
 def selection(provider_id: str | None = None) -> Selection | None:
     """The provider in effect, or None when nobody was chosen."""
     explicit = provider_id or os.environ.get("SOC_AI_PROVIDER") or settings.load().get("provider")
     if not explicit:
-        if not settings.api_key("claude"):
-            return None
-        explicit = "claude"
+        return None
     provider = PROVIDERS.get(str(explicit).lower())
     if provider is None:
         raise AIError(f"Unknown AI provider {explicit!r}. Choose one of: {', '.join(PROVIDERS)}")
@@ -198,6 +191,7 @@ class ClaudeConversation(Conversation):
         return Reply(text, calls)
 
     def _request(self) -> Any:
+        network.check(_CLAUDE_URL)
         extra: dict[str, Any] = {"tools": self.tools, "cache_control": {"type": "ephemeral"}} if self.tools else {}
         try:
             return self._client.messages.create(
@@ -272,6 +266,7 @@ def _call(chosen: Selection, method: str, path: str, payload: dict[str, Any] | N
     """One request with retries. Errors name the provider, never the key."""
     label = chosen.provider.label
     url = f"{chosen.base_url}{path}"
+    network.check(url)
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise AIError(f"The server address of {label} is not a valid http(s) URL.")
@@ -346,6 +341,7 @@ def list_models(provider_id: str) -> list[str]:
     if chosen is None:
         raise AIError("No AI provider is set up.")
     if provider_id == "claude":
+        network.check(_CLAUDE_URL)
         try:
             client = anthropic.Anthropic(api_key=settings.api_key("claude"))
             return [model.id for model in client.models.list(limit=100).data]

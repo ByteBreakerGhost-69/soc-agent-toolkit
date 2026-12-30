@@ -35,6 +35,8 @@ def _cache_dir() -> Path:
 # --- AI ----------------------------------------------------------------------
 # Used when neither SOC_TOOLKIT_MODEL nor the saved settings name a model.
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-4-6"
+# Replace host names, accounts, internal addresses and secrets before text goes to a remote AI.
+AI_REDACT = os.environ.get("SOC_AI_REDACT", "1").lower() not in ("0", "false", "no")
 AI_TIMEOUT_SECONDS = _env_int("SOC_AI_TIMEOUT", 300)
 AGENT_MAX_TURNS = _env_int("SOC_AGENT_MAX_TURNS", 12)
 
@@ -72,6 +74,8 @@ SPRAY_USER_THRESHOLD = _env_int("SOC_SPRAY_USER_THRESHOLD", 5)
 # Alerts that share a host, account or IOC join one incident when they are at
 # most this far apart.
 CORRELATION_WINDOW_MINUTES = _env_int("SOC_CORRELATION_WINDOW_MINUTES", 240)
+# Clocks of different systems may differ by this much; closer events have no provable order.
+CLOCK_SKEW_SECONDS = _env_int("SOC_CLOCK_SKEW_SECONDS", 2)
 
 # --- Enrichment I/O ----------------------------------------------------------
 ENRICHMENT_CACHE_TTL_SECONDS = _env_int("SOC_ENRICHMENT_CACHE_TTL", 24 * 3600)
@@ -80,6 +84,8 @@ CACHE_BACKEND = os.environ.get("SOC_CACHE_BACKEND", "sqlite")  # sqlite | memory
 REDIS_URL = os.environ.get("SOC_REDIS_URL")
 ASYNC_ENRICHMENT_CONCURRENCY = _env_int("SOC_ASYNC_CONCURRENCY", 10)
 HTTP_TIMEOUT_SECONDS = _env_int("SOC_HTTP_TIMEOUT", 10)
+# Provider data older than this is marked as stale.
+INTEL_STALE_DAYS = _env_int("SOC_INTEL_STALE_DAYS", 180)
 # Domains under these suffixes are never sent to external providers.
 INTERNAL_DOMAIN_SUFFIXES = tuple(
     s.strip().lower().lstrip(".")

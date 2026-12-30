@@ -8,7 +8,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Give it Windows events, Sysmon, syslog, firewall, IDS, EDR or cloud logs. It runs Sigma rules, maps MITRE ATT&CK,
-removes duplicates, checks indicators, links related alerts into incidents and tells you what to do first.
+removes duplicates, checks indicators, links related alerts into incidents and tells you what to do first. Every
+conclusion comes with its evidence, its confidence and the assumptions behind it.
 
 It works fully offline. Threat intelligence and AI are optional, and the AI can be Claude, OpenAI, Gemini, Groq,
 OpenRouter, DeepSeek, any OpenAI-compatible server, or a local model through Ollama.
@@ -50,6 +51,7 @@ soc-agent
 | `soc-agent cases list` / `show` / `update` | Track incidents across runs |
 | `soc-agent rules list` / `test` / `check` | Work with Sigma rules |
 | `soc-agent enrich INDICATOR` | Check an IP, domain or file hash |
+| `soc-agent evaluate DATASET` | Measure precision and recall on your own labeled scenarios |
 | `soc-agent mitre "TEXT"` | Map text or a technique ID to ATT&CK |
 | `soc-agent status` / `config` / `doctor` | Inspect the installation |
 | `soc-agent setup` | Choose an AI provider and enter API keys |
@@ -96,8 +98,13 @@ export SOC_WEBHOOK_URL="https://hooks.slack.com/services/..."
 soc-agent watch /var/log/auth.log --min-tier P2 --save
 ```
 
-An incident is reported once, and again only when its tier rises or a new attack chain appears. Rotated and truncated
-files are followed. The file must have one event per line.
+An incident is reported once, and again only when its tier rises or a new attack chain is confirmed. Rotated and
+truncated files are followed. The file must have one event per line.
+
+- `--state FILE` continues after a restart, without repeating what was already reported.
+- A failed notification is retried four times over about 13 minutes.
+- Health is reported on stderr every 5 minutes, and at once when something is lost: unparseable lines, events that left
+  the full buffer (20,000) early, undelivered notifications, or a growing backlog.
 
 ### Cases
 
@@ -110,7 +117,8 @@ soc-agent cases update 1 --status closed --verdict false_positive --note "Author
 ```
 
 Seeing the same activity again updates the open case. After it was closed, a new case opens that shows the earlier
-verdict. Cases live in a local SQLite file that only you can read.
+verdict. Cases live in a local SQLite file that only you can read. Every change is kept in a history that cannot be
+edited through the database, and `soc-agent cases verify` reveals tampering.
 
 ## AI
 
@@ -147,10 +155,12 @@ Then ask:
 soc-agent investigate alerts.json -q "Which host was compromised first, and how?"
 ```
 
-- **AI features send alert content, including raw log lines, to the provider you chose.** Use Ollama when logs must not
-  leave your computer. `--offline` then still works with `investigate`.
-- Once a provider is chosen, `analyze` also lets it write the summary. `--no-ai` or `--offline` turns that off.
-- An API key alone never activates a provider, with one exception: `ANTHROPIC_API_KEY` activates Claude.
+- **AI is off until you choose a provider**, and `analyze` uses it only with `--ai`. An API key alone activates nothing.
+- **Before anything is sent, the CLI says where it goes.** `analyze --ai-preview` prints the exact text without sending.
+- **Host names, accounts, internal addresses, e-mail addresses and recognizable secrets are replaced** by placeholders
+  such as `HOST_1`, and put back in the answer. Public addresses, signatures, process names and file paths are sent.
+  This lowers the exposure but is no guarantee for free text. Use Ollama when logs must not leave your computer;
+  nothing is replaced there, and `--offline` still works.
 - The model needs tool calling for `investigate`. It works through read-only tools and can check only indicators that
   occur in your data. Its answers can be wrong, so verify them against the alert IDs it cites.
 - Ollama uses a small context window by default and silently drops what does not fit. Raise it, for example with
@@ -194,15 +204,25 @@ Input that cannot be parsed is counted and reported, never dropped silently.
 | Factor | Points | Based on |
 | --- | --- | --- |
 | Severity | 0-50 | What the sensor or the matching rule says |
-| Technique | 0-20 | Usual impact of the ATT&CK technique |
-| Threat intel | 0-20 | Verdicts of the reputation providers |
+| Technique | 0-20 | Usual impact of the ATT&CK technique, times the confidence that it happened |
+| Threat intel | 0-20 | Verdicts of the reputation providers; half when their data is old |
 | Sigma | 0-15 | Level of the best matching rule |
 | Repetition | 0-10 | Logarithmic, so volume alone never makes a P1 |
 | Asset | 0-25 | Your own weights, see below |
 
-**P1** starts at 75, **P2** at 50, **P3** at 25. An alert with severity 9 or 10 and a high-impact technique such as
-ransomware or credential dumping is always P1, even without any API key. Incidents add points for several tactics and
-for recognized attack chains. Every point is listed in `score_breakdown`.
+**P1** starts at 75, **P2** at 50, **P3** at 25. An alert with severity 9 or 10 and credible evidence for a high-impact
+technique such as ransomware or credential dumping is always P1, even without any API key. Incidents add points for
+several tactics and for confirmed attack chains. Every point is listed in `score_breakdown`.
+
+These weights are expert judgment, not statistics. On the bundled benchmark of 35 synthetic scenarios, precision is
+94 % and recall 85 % at P2 or higher. **That set is small, artificial and was used for tuning, so it says little about
+your environment.** Measure with your own labeled cases before you rely on the tiers:
+
+```bash
+soc-agent evaluate ./my-labeled-cases
+```
+
+[docs/evaluation.md](docs/evaluation.md) has the format, the known misses and what the numbers mean.
 
 Give important assets more weight with a JSON file of IPs, hosts or accounts:
 
@@ -226,8 +246,8 @@ soc-agent analyze events.ndjson --rules ./my-rules
 soc-agent rules check ./my-rules
 ```
 
-Supported are field and keyword selections, wildcards, full condition logic and the common modifiers. Aggregations,
-`timeframe` and correlation rules are not. `rules check` lists every rule that cannot be used, with the reason.
+`rules check` reports which rules work, which will never see a matching event, and which are rejected and why. Rules
+with aggregations, `timeframe` or correlations are rejected. Details: [docs/sigma.md](docs/sigma.md).
 
 ## Threat intelligence and privacy
 
@@ -238,11 +258,20 @@ Supported are field and keyword selections, wildcards, full condition logic and 
 | AlienVault OTX | `OTX_API_KEY` | IPs, domains |
 
 - Private addresses and internal domain names are never sent. Add your own internal domains to `SOC_INTERNAL_DOMAINS`.
-- `--offline` guarantees that nothing leaves the machine.
-- An indicator that could not be checked stays `unknown`. A failed lookup is never reported as clean.
+- `--offline` guarantees that nothing leaves the machine. One switch guards every connection, and the tests intercept
+  the network sockets to prove it. `--no-lookups` skips only the reputation providers.
+- For every provider the result says whether it reported something, had no information or failed, when it was asked and
+  how old its data is. Only a provider with data can make an indicator "clean".
+- A verdict is an opinion of others at some point in time, not proof. Data older than 180 days is marked and counts half.
 - Results are cached for 24 hours to save quota.
 
-All settings are described in [docs/configuration.md](docs/configuration.md).
+## Documentation
+
+- [Feature status](docs/status.md): what is implemented, how it was tested and what is missing
+- [Architecture](docs/architecture.md): data flow, correlation and attack chains
+- [Security and privacy](docs/security-and-privacy.md): what is stored and sent, and the threat model
+- [Evaluation](docs/evaluation.md), [Sigma](docs/sigma.md), [JSON output](docs/output.md),
+  [Configuration](docs/configuration.md)
 
 ## Use from Python
 
@@ -257,7 +286,8 @@ for incident in result["incidents"]:
 ## Limits
 
 - Detection is as good as the logs and rules. No finding does not mean no intrusion.
-- Correlation is based on shared hosts, accounts and indicators within 4 hours. Slow attacks may be split up.
+- Correlation is based on shared hosts, accounts and indicators within 4 hours. Slow attacks may be split up or missed.
+- Not yet proven in production. See the [feature status](docs/status.md) before you depend on it.
 - Everything is held in memory. As a guide, 50,000 events took about 30 seconds and 500 MB in a test.
 - On Windows, `watch` keeps the log file open, which can stop other programs from renaming it.
 
@@ -279,6 +309,8 @@ pytest -q && ruff check . && mypy
 | `triage.py`, `scoring.py` | Deduplication and explained scores |
 | `enrichment.py`, `cache.py` | Reputation lookups |
 | `correlate.py`, `playbook.py` | Incidents, attack chains, recommended actions |
+| `network.py`, `redact.py` | Offline guarantee and redaction for AI |
+| `evaluate.py` | Precision and recall on labeled scenarios |
 | `pipeline.py` | Puts the steps together |
 | `ai.py`, `agent.py`, `summarizer.py` | AI providers, investigation and summary |
 | `settings.py` | Saved choices and API keys |

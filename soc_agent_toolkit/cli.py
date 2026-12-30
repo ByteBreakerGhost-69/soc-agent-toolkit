@@ -12,6 +12,7 @@ from .cases import STATUSES, VERDICTS
 from .commands.analyze import cmd_analyze
 from .commands.cases import cmd_cases
 from .commands.common import EXIT_INPUT_ERROR, EXIT_OK, EXIT_RUNTIME_ERROR, InputError, err_console, safe
+from .commands.evaluate import cmd_evaluate
 from .commands.investigate import cmd_investigate
 from .commands.lookup import cmd_enrich, cmd_mitre
 from .commands.rules import cmd_rules
@@ -19,6 +20,7 @@ from .commands.setup import cmd_keys, cmd_model, cmd_setup
 from .commands.system import cmd_config, cmd_doctor, cmd_status, cmd_version
 from .commands.watch import cmd_watch
 from .logging_setup import configure_logging, get_logger
+from .network import OfflineError
 from .scoring import TIERS
 
 logger = get_logger(__name__)
@@ -46,7 +48,8 @@ def _add_rule_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--assets", metavar="FILE", help="JSON object of IP, host or account to extra priority (0-25)")
-    parser.add_argument("--offline", action="store_true", help="no reputation lookups; nothing leaves this machine")
+    parser.add_argument("--offline", action="store_true", help="guarantee that nothing leaves this machine")
+    parser.add_argument("--no-lookups", action="store_true", help="skip only the reputation providers")
     _add_rule_options(parser)
 
 
@@ -65,7 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("input", nargs="+", help="file(s) to analyze, plain or .gz; '-' reads stdin")
     _add_analysis_options(analyze)
     analyze.add_argument("--stix-mitre", action="store_true", help="also match names from the full ATT&CK dataset (50 MB download)")
-    analyze.add_argument("--no-ai", action="store_true", help="write the summary without AI")
+    analyze.add_argument("--ai", action="store_true", help="let the chosen AI provider write a summary; sends redacted incident data")
+    analyze.add_argument("--ai-preview", action="store_true", help="print exactly what --ai would send, and send nothing")
     analyze.add_argument("--json", action="store_true", help="print the complete result as JSON")
     analyze.add_argument("--report", action="append", metavar="FILE", help="write a report; .html or .md (repeatable)")
     analyze.add_argument("--export", action="append", metavar="FORMAT=FILE", help="stix, navigator or csv (repeatable)")
@@ -89,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--webhook", metavar="URL", help="Slack, Discord, Teams or JSON webhook (or $SOC_WEBHOOK_URL)")
     watch.add_argument("--save", action="store_true", help="open or update cases for reported incidents")
     watch.add_argument("--from-start", action="store_true", help="process existing content first")
+    watch.add_argument("--state", metavar="FILE", help="remember the position, to continue after a restart")
+    watch.add_argument("--metrics-interval", type=float, default=300, help="seconds between health reports, 0 for none (default: 300)")
     watch.add_argument("--interval", type=_positive_float, default=2.0, help="seconds between checks (default: 2)")
     watch.add_argument("--json", action="store_true", help="print incidents as JSON lines")
     watch.set_defaults(func=cmd_watch)
@@ -108,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     case_update.add_argument("--verdict", choices=VERDICTS)
     case_update.add_argument("--assignee")
     case_update.add_argument("--note")
+    case_commands.add_parser("verify", help="check that the case history was not changed")
     cases.set_defaults(func=cmd_cases)
 
     rules = commands.add_parser("rules", help="list, check and test Sigma rules")
@@ -120,7 +127,17 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--json", action="store_true")
     rule_check = rule_commands.add_parser("check", help="report rules that cannot be used, and why")
     rule_check.add_argument("paths", nargs="+")
+    rule_check.add_argument("--json", action="store_true")
     rules.set_defaults(func=cmd_rules)
+
+    evaluate = commands.add_parser("evaluate", help="measure precision and recall on labeled scenarios")
+    evaluate.add_argument("dataset", help="JSON file or directory with labeled scenarios")
+    evaluate.add_argument("--threshold", choices=TIERS, default="P2", help="tier that counts as detected (default: P2)")
+    evaluate.add_argument("--min-recall", type=float, help="exit with code 1 below this value, 0 to 1")
+    evaluate.add_argument("--min-precision", type=float, help="exit with code 1 below this value, 0 to 1")
+    evaluate.add_argument("--json", action="store_true")
+    _add_rule_options(evaluate)
+    evaluate.set_defaults(func=cmd_evaluate)
 
     mitre = commands.add_parser("mitre", help="map text or a technique ID to MITRE ATT&CK")
     mitre.add_argument("text")
@@ -167,7 +184,7 @@ def run(args: argparse.Namespace) -> int:
     """Run a parsed command and turn errors into messages and exit codes."""
     try:
         return args.func(args)
-    except (InputError, AIError) as exc:
+    except (InputError, AIError, OfflineError) as exc:
         err_console.print(f"[red]Error:[/red] {safe(exc)}")
         return EXIT_INPUT_ERROR
     except BrokenPipeError:  # soc-agent ... | head

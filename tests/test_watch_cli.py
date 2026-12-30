@@ -94,7 +94,7 @@ class TestCli:
     def test_json_output_is_only_json(self, capsys):
         code, out, _ = run(capsys, "analyze", INTRUSION, "--offline", "--json")
         assert code == 0
-        assert json.loads(out)["schema_version"] == "2.0"
+        assert json.loads(out)["schema_version"] == "2.1"
 
     def test_human_output(self, capsys):
         code, out, _ = run(capsys, "analyze", SIMPLE, "--offline")
@@ -192,7 +192,7 @@ class TestCli:
 
         monkeypatch.setattr(watch_command, "follow", once)
         code, out, _ = run(
-            capsys, "watch", str(log), "--from-start", "--offline", "--json", "--webhook", "https://x.example/a"
+            capsys, "watch", str(log), "--from-start", "--no-lookups", "--json", "--webhook", "https://x.example/a"
         )
         assert code == 0
         assert [json.loads(line)["id"] for line in out.splitlines()] == sent and len(sent) == 1

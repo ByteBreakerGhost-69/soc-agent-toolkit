@@ -104,7 +104,12 @@ def incident_detail(incident: dict[str, Any], alerts: dict[str, dict[str, Any]])
     if _entities(incident):
         hook(_entities(incident), first=False)
     for chain in incident["attack_chains"]:
-        hook(f"[red]Attack chain:[/red] {escape(chain['name'])}", first=False)
+        if chain["confirmed"]:
+            hook(f"[red]Attack chain:[/red] {escape(chain['name'])}", first=False)
+        else:
+            hook(f"[yellow]Possible chain:[/yellow] {escape(chain['name'])} [dim]({chain['order_note']})[/dim]", first=False)
+    for note in incident["assumptions"]:
+        hook(f"[dim]Assumed: {safe(note)}[/dim]", first=False)
     hook("", first=False)
     hook(_timeline(incident, alerts), first=False)
 
@@ -114,6 +119,17 @@ def incident_detail(incident: dict[str, Any], alerts: dict[str, dict[str, Any]])
     hook("[bold]Why it scores " + str(incident["priority_score"]) + "[/bold]", first=False)
     hook("\n".join(f"[dim]{item['points']:+4d}[/dim]  {safe(item['reason'])}" for item in reasons), first=False)
     hook("", first=False)
+    if incident["techniques"]:
+        hook("[bold]Evidence for ATT&CK techniques[/bold]", first=False)
+        evidence = Table.grid(padding=(0, 2, 0, 0), expand=True)
+        evidence.add_column(no_wrap=True)
+        evidence.add_column(no_wrap=True, style="dim")
+        evidence.add_column(ratio=1, overflow="fold")
+        for entry in incident["techniques"][:6]:
+            reason = entry["evidence"][0]["reason"] if entry.get("evidence") else ""
+            evidence.add_row(entry["technique_id"], f"{entry.get('basis')}, {entry.get('confidence')}", safe(reason))
+        hook(evidence, first=False)
+        hook("", first=False)
     hook("[bold]Do next[/bold]", first=False)
     steps = Table.grid(padding=(0, 1, 0, 0))
     for number, step in enumerate(incident["recommended_actions"][:4], 1):

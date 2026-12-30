@@ -8,7 +8,7 @@ from rich import box
 from rich.table import Table
 
 from ..cases import CaseError, CaseStore
-from .common import EXIT_OK, TIER_STYLE, InputError, console, print_json, safe
+from .common import EXIT_FINDINGS, EXIT_OK, TIER_STYLE, InputError, console, print_json, safe
 
 
 def cmd_cases(args: Namespace) -> int:
@@ -18,6 +18,8 @@ def cmd_cases(args: Namespace) -> int:
                 return _list(store, args)
             if args.cases_command == "show":
                 return _show(store, args)
+            if args.cases_command == "verify":
+                return _verify(store)
             case = store.update(
                 args.id, status=args.status, verdict=args.verdict, assignee=args.assignee, note=args.note
             )
@@ -25,6 +27,15 @@ def cmd_cases(args: Namespace) -> int:
             raise InputError(str(exc)) from exc
         console.print(f"Case #{case['id']} is {case['status']}" + (f" ({case['verdict']})" if case["verdict"] else ""))
         return EXIT_OK
+
+
+def _verify(store: CaseStore) -> int:
+    problems = store.verify()
+    for problem in problems:
+        console.print(f"[red]{safe(problem)}[/red]")
+    if not problems:
+        console.print("[green]The case history is complete and unchanged.[/green]")
+    return EXIT_FINDINGS if problems else EXIT_OK
 
 
 def _list(store: CaseStore, args: Namespace) -> int:
@@ -72,5 +83,5 @@ def _show(store: CaseStore, args: Namespace) -> int:
         console.print(f"  {number}. {safe(action)}")
     console.print("\nHistory")
     for event in case["events"]:
-        console.print(f"  [dim]{event['at'][:16].replace('T', ' ')}[/dim] {safe(event['text'])}")
+        console.print(f"  [dim]{event['at'][:16].replace('T', ' ')}[/dim] {safe(event['text'])} [dim]{safe(event['actor'])}[/dim]")
     return EXIT_OK

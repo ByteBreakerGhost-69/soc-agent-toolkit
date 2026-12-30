@@ -97,6 +97,7 @@ def claude(monkeypatch):
     def install(*responses):
         client = FakeClient(*responses)
         monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+        monkeypatch.setenv("SOC_AI_PROVIDER", "claude")
         monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
         return client
 
@@ -105,7 +106,7 @@ def claude(monkeypatch):
 
 def test_ai_summary(claude, result):
     client = claude(("end_turn", text("Ransomware on FS01")))
-    assert summarizer.summarize(result) == ("Ransomware on FS01", "claude")
+    assert summarizer.summarize(result, use_ai=True) == ("Ransomware on FS01", "claude")
     assert "INC-" in client.requests[0]["messages"][0]["content"]
 
 
@@ -117,7 +118,7 @@ def test_ai_summary(claude, result):
 )  # fmt: skip
 def test_ai_problems_fall_back_to_the_offline_summary(claude, result, response):
     claude(response)
-    summary, source = summarizer.summarize(result)
+    summary, source = summarizer.summarize(result, use_ai=True)
     assert source == "offline" and "P1" in summary
 
 

@@ -168,7 +168,7 @@ def _setup_provider(provider: ai.Provider) -> int:
     base_url = None
     if not ai.Selection(provider, "", provider.base_url).is_local and provider.id != "ollama":
         console.print(
-            f"  [yellow]Incidents and raw log lines will be sent to {provider.label} when you use AI features.[/yellow]"
+            f"  [yellow]Incidents and raw log lines go to {provider.label} when you use AI, with names and secrets replaced.[/yellow]"
         )
     if provider.id in ("ollama", "custom"):
         default = settings.base_url_for(provider.id) or provider.base_url

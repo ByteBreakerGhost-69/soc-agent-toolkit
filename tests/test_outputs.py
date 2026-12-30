@@ -105,7 +105,7 @@ class TestCases:
         store.save_result(hostile)
         case = store.update(1, status="investigating", assignee="ann", note="called the owner")
         assert (case["status"], case["assignee"]) == ("investigating", "ann")
-        assert [e["kind"] for e in case["events"]] == ["opened", "status", "assignee", "note"]
+        assert [e["kind"] for e in case["events"]] == ["opened", "note", "status", "assignee"]
 
     def test_only_urgent_incidents_are_saved(self, store):
         result = run_pipeline([{"signature": "minor thing", "severity": 1}], offline=True)

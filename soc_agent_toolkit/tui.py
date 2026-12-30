@@ -23,7 +23,7 @@ from rich.table import Table
 from . import __version__, ai, config, mascot
 from .agent import Investigator
 from .cli import build_parser, run
-from .commands.analyze import execute, report_renderer
+from .commands.analyze import announce_ai, execute, report_renderer
 from .commands.common import EXIT_OK, InputError, console, err_console, safe, write_file
 from .commands.investigate import ask
 from .commands.system import ai_line, intel_line
@@ -99,6 +99,7 @@ class Shell:
         self.result: dict[str, Any] | None = None
         self._investigator: Investigator | None = None
         self._offline = False
+        self._announced = False
         self._parser = build_parser()
         self._session: PromptSession[str] | None = None
         self._handlers: dict[str, Callable[[list[str]], None]] = {
@@ -110,8 +111,9 @@ class Shell:
             "help": lambda _: show_help(),
         }
 
-    def load(self, result: dict[str, Any], offline: bool = False) -> None:
+    def load(self, result: dict[str, Any], offline: bool = False, announced: bool = False) -> None:
         self.result, self._investigator, self._offline = result, None, offline
+        self._announced = announced
 
     # --- Input ---
 
@@ -210,11 +212,10 @@ class Shell:
         if args is not None:
             run(args)
             if argv[0] in ("setup", "model", "keys"):
-                self._investigator = None  # continue with the new provider
+                self._investigator, self._announced = None, False  # continue with the new provider
 
     def _analyze(self, arguments: list[str]) -> None:
-        # The conversation answers questions, so no automatic summary that costs tokens.
-        args = self._parse(["analyze", "--no-ai", *(os.path.expanduser(a) for a in arguments)])
+        args = self._parse(["analyze", *(os.path.expanduser(a) for a in arguments)])
         if args is not None:
             self.load(execute(args, more="/incidents shows them"), offline=args.offline)
             hint = "Ask a question, or /report FILE.html" if ai.available() else "/report FILE.html, /setup to ask questions"
@@ -258,11 +259,11 @@ class Shell:
     def _question(self, question: str) -> None:
         result = self._need_result()
         if self._investigator is None:
-            chosen = ai.selection()
-            if self._offline and chosen and not chosen.is_local:
-                raise InputError("This file was analyzed with --offline. Analyze it without, or use a local model.")
+            if not self._announced:
+                announce_ai(self._offline, question=True)
+                self._announced = True
             self._investigator = Investigator(result, allow_lookups=not self._offline)
-        ask(self._investigator, question)
+        ask(self._investigator, question, self._offline)
 
 
 def show_welcome() -> None:

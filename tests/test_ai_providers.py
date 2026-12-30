@@ -89,7 +89,7 @@ def test_broken_arguments_are_returned_to_the_model(server, result):
 
 def test_summary_names_the_provider(server, result):
     server.replies = [{"content": "All bad."}]
-    assert summarizer.summarize(result) == ("All bad.", "custom")
+    assert summarizer.summarize(result, use_ai=True) == ("All bad.", "custom")
 
 
 def test_temporary_errors_are_retried(server, result):
@@ -134,8 +134,10 @@ class TestSelection:
         monkeypatch.setenv("OPENAI_API_KEY", "k")
         assert ai.selection() is None
 
-    def test_claude_key_is_enough(self, monkeypatch):
+    def test_claude_has_to_be_chosen_too(self, monkeypatch):
         monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+        assert ai.selection() is None
+        settings.choose_model("claude", None)
         assert ai.selection().provider.id == "claude" and ai.available()
 
     def test_environment_beats_saved_choice(self, monkeypatch):

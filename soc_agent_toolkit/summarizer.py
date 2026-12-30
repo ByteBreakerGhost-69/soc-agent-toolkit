@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import ai
+from . import ai, config, network
 from .logging_setup import get_logger
+from .redact import Redactor
+from .scoring import is_credible
 
 logger = get_logger(__name__)
 
@@ -21,6 +23,9 @@ Write, in this order:
 2. The P1 and P2 incidents as bullets, each with hosts, accounts, indicators with their verdict, and ATT&CK technique.
 3. Recommended next actions, ordered by urgency.
 4. What could make this a false positive, and what evidence would settle it.
+
+Techniques with basis "observed" were seen in the events; "inferred" ones only rest on wording, so call them possible. \
+An attack chain that is not confirmed has no proven order. Say how certain each conclusion is.
 
 Use only facts from the input. Do not invent indicators, times or scores. Mention P3 and P4 only when their volume \
 matters. Keep it under 350 words.
@@ -42,7 +47,8 @@ def offline_summary(result: dict[str, Any]) -> str:
     for incident in urgent[:10]:
         lines.append(f"\n[{incident['priority_tier']} · {incident['priority_score']}] {incident['title']}")
         if incident["techniques"]:
-            names = ", ".join(f"{t['technique_id']} {t['technique']}" for t in incident["techniques"][:4])
+            names = ", ".join(f"{t['technique_id']} {t['technique']}" + ("" if is_credible(t) else " (only mentioned)")
+                for t in incident["techniques"][:4])
             lines.append(f"  ATT&CK: {names}")
         entities = incident["entities"]
         for label, key in (("Hosts", "hosts"), ("Accounts", "users"), ("External", "external_ips")):
@@ -70,8 +76,19 @@ def compact_incident(incident: dict[str, Any], alerts: dict[str, dict[str, Any]]
         "first_seen": incident["first_seen"],
         "last_seen": incident["last_seen"],
         "event_count": incident["event_count"],
-        "attack_chains": [chain["name"] for chain in incident["attack_chains"]],
-        "techniques": [f"{t['technique_id']} {t['technique']}" for t in incident["techniques"]],
+        "attack_chains": [
+            {key: chain[key] for key in ("name", "confirmed", "order_note")} for chain in incident["attack_chains"]
+        ],
+        "assumptions": incident["assumptions"],
+        "techniques": [
+            {
+                "technique": f"{t['technique_id']} {t['technique']}",
+                "basis": t.get("basis"),
+                "confidence": t.get("confidence"),
+                "evidence": [e["reason"] for e in t.get("evidence", [])[:3]],
+            }
+            for t in incident["techniques"]
+        ],
         "entities": {key: values[:15] for key, values in incident["entities"].items()},
         "alerts": [
             {
@@ -91,22 +108,34 @@ def compact_incident(incident: dict[str, Any], alerts: dict[str, dict[str, Any]]
     }
 
 
-def summarize(result: dict[str, Any], use_ai: bool = True) -> tuple[str, str]:
-    """Return (summary, source); the source is "offline" or the ID of the AI provider."""
-    if not use_ai or not result["incidents"] or not ai.available():
-        return offline_summary(result), "offline"
-
+def prompt_for(result: dict[str, Any], redactor: Redactor) -> str:
+    """Exactly what a provider receives as the message, after redaction."""
     alerts = {alert["id"]: alert for alert in result["alerts"]}
     payload = {
-        "stats": result["stats"],
+        "stats": {k: v for k, v in result["stats"].items() if k != "skipped"},
         "incidents": [compact_incident(i, alerts) for i in result["incidents"][:MAX_INCIDENTS_IN_PROMPT]],
         "incidents_not_shown": max(0, len(result["incidents"]) - MAX_INCIDENTS_IN_PROMPT),
     }
+    text = json.dumps(redactor.hide_data(payload), ensure_ascii=False)
+    return f"<incident_data>\n{text}\n</incident_data>"
+
+
+def redactor_for(result: dict[str, Any]) -> Redactor:
+    """Redaction is on, unless the model runs on this machine or the user switched it off."""
+    chosen = ai.selection()
+    return Redactor(result, enabled=config.AI_REDACT and not (chosen and chosen.is_local))
+
+
+def summarize(result: dict[str, Any], use_ai: bool = False) -> tuple[str, str]:
+    """Return (summary, source); the source is "offline" or the ID of the AI provider."""
+    if not use_ai or not result["incidents"] or not ai.available():
+        return offline_summary(result), "offline"
+    redactor = redactor_for(result)
     try:
         conversation = ai.start(SYSTEM_PROMPT)
-        conversation.add_user(f"<incident_data>\n{json.dumps(payload, ensure_ascii=False)}\n</incident_data>")
-        text = conversation.send().text
-    except ai.AIError as exc:
+        conversation.add_user(prompt_for(result, redactor))
+        text = redactor.show(conversation.send().text)
+    except (ai.AIError, network.OfflineError) as exc:
         logger.warning("AI summary failed, using the offline summary: %s", exc)
         return offline_summary(result), "offline"
     chosen = ai.selection()

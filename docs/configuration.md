@@ -21,6 +21,7 @@ The AI provider, its model and API keys can also be saved with `soc-agent setup`
 | `SOC_AI_PROVIDER` | saved choice | `claude`, `openai`, `gemini`, `groq`, `openrouter`, `deepseek`, `ollama` or `custom` |
 | `SOC_TOOLKIT_MODEL` | saved choice; `claude-sonnet-4-6` for Claude | Model name |
 | `SOC_AI_BASE_URL` | per provider | Address of an OpenAI-compatible server, ending in `/v1` |
+| `SOC_AI_REDACT` | 1 | `0` sends names, addresses and secrets to the AI provider as they are |
 | `SOC_AI_TIMEOUT` | 300 | Seconds to wait for an answer (not used for Claude) |
 | `SOC_AGENT_MAX_TURNS` | 12 | Most steps `investigate` takes for one answer |
 
@@ -45,12 +46,14 @@ The AI provider, its model and API keys can also be saved with `soc-agent setup`
 | `SOC_BRUTE_FORCE_THRESHOLD` | 5 | Failed logins that count as brute force |
 | `SOC_SPRAY_USER_THRESHOLD` | 5 | Accounts that turn it into password spraying |
 | `SOC_CORRELATION_WINDOW_MINUTES` | 240 | Longest gap between linked alerts; also the memory of `watch` |
+| `SOC_CLOCK_SKEW_SECONDS` | 2 | Events of two hosts closer than this have no provable order |
 
 ## Threat intelligence
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SOC_INTERNAL_DOMAINS` | `local,localdomain,localhost,internal,intranet,lan,corp,home,arpa,test,invalid` | Suffixes that are never looked up. Setting it replaces the list. |
+| `SOC_INTEL_STALE_DAYS` | 180 | Provider data older than this is marked and counts half |
 | `SOC_VT_VOTE_WEIGHT` | 20 | Points per VirusTotal engine that flags an IP or domain |
 | `SOC_OTX_PULSE_WEIGHT`, `SOC_OTX_SCORE_CAP` | 10, 30 | Points per OTX pulse, and their limit |
 | `SOC_VERDICT_MALICIOUS_THRESHOLD`, `SOC_VERDICT_SUSPICIOUS_THRESHOLD` | 50, 20 | Score for each verdict |

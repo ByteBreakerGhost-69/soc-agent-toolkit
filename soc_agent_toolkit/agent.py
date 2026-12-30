@@ -16,7 +16,7 @@ from . import ai, config, enrichment, mitre
 from .iocs import detect_hash_type, extract_iocs, is_ip
 from .logging_setup import get_logger
 from .scoring import TIERS, at_least
-from .summarizer import compact_incident
+from .summarizer import compact_incident, redactor_for
 
 logger = get_logger(__name__)
 
@@ -25,6 +25,9 @@ MAX_TOOL_RESULT_CHARS = 30_000
 SYSTEM_PROMPT = """You are a senior SOC analyst helping a colleague investigate alerts. The logs were already parsed, \
 deduplicated, scored and correlated into incidents; use the tools to read them.
 
+- Techniques with basis "observed" were seen in the events. "Inferred" ones only rest on wording: call them possible.
+- A chain that is not confirmed has no proven order. Do not tell it as a sequence of events.
+- Names such as HOST_1, USER_2 or INTERNAL_IP_3 stand for real ones. Use them exactly as they are.
 - Look at the evidence before you conclude. Cite incident and alert IDs for every claim.
 - Say what you know, what you infer and what is missing. If the data cannot answer the question, say which log would.
 - Recommend actions, most urgent first. You cannot carry any out, so never say that you did.
@@ -93,6 +96,7 @@ class Investigator:
 
     def __init__(self, result: dict[str, Any], allow_lookups: bool = True) -> None:
         self._result = result
+        self._redactor = redactor_for(result)
         self._alerts = {alert["id"]: alert for alert in result["alerts"]}
         self._incidents = {incident["id"]: incident for incident in result["incidents"]}
         self._tools = [t for t in TOOLS if allow_lookups or t["name"] != "check_indicator"]
@@ -114,20 +118,21 @@ class Investigator:
             self._known_iocs.update(value.lower() for value in values)
         history = self._conversation.messages
         checkpoint = len(history)
-        self._conversation.add_user(question)
+        self._conversation.add_user(self._redactor.hide(question))
         try:
             for _ in range(config.AGENT_MAX_TURNS):
                 reply = self._conversation.send()
                 if not reply.tool_calls:
-                    return reply.text or "The model gave no answer."
+                    return self._redactor.show(reply.text) or "The model gave no answer."
                 results = []
                 for call in reply.tool_calls:
+                    arguments = self._redactor.show_arguments(call.arguments)
                     if on_tool:
-                        on_tool(call.name, call.arguments)
+                        on_tool(call.name, arguments)
                     text, is_error = (
-                        (call.error, True) if call.error else self.call_tool(call.name, call.arguments)
+                        (call.error, True) if call.error else self.call_tool(call.name, arguments)
                     )
-                    results.append((call, text, is_error))
+                    results.append((call, self._redactor.hide(text or ""), is_error))
                 self._conversation.add_tool_results(results)
             raise ai.AIError(f"No answer after {config.AGENT_MAX_TURNS} steps. Ask a narrower question.")
         except BaseException:

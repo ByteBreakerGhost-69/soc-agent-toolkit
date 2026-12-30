@@ -42,6 +42,15 @@ HIGH_IMPACT = 0.85
 _SIGMA_LEVEL = {"critical": 1.0, "high": 0.7, "medium": 0.4, "low": 0.15, "informational": 0.0}
 
 
+# How much of a technique's impact counts, by the confidence that it happened.
+_CONFIDENCE = {"high": 1.0, "medium": 0.9, "low": 0.1}
+
+
+def is_credible(entry: dict[str, Any]) -> bool:
+    """False when a text merely mentions the technique."""
+    return entry.get("confidence", "high") != "low"
+
+
 def technique_impact(entry: dict[str, Any]) -> float:
     tid = entry["technique_id"]
     for key in (tid, tid.split(".")[0]):
@@ -87,9 +96,14 @@ def score_alert(
     techniques = alert.get("mitre") or []
     impact = 0.0
     if techniques:
-        top = max(techniques, key=technique_impact)
-        impact = technique_impact(top)
-        add("technique", impact * config.SCORE_TECHNIQUE_MAX, f"{top['technique_id']} {top['technique']}")
+        def weight(entry: dict[str, Any]) -> float:
+            return technique_impact(entry) * _CONFIDENCE[entry.get("confidence", "high")]
+
+        top = max(techniques, key=weight)
+        note = f" ({top['basis']}, {top['confidence']} confidence)" if "confidence" in top else ""
+        add("technique", weight(top) * config.SCORE_TECHNIQUE_MAX, f"{top['technique_id']} {top['technique']}{note}")
+        # Only credible techniques can trigger a minimum tier.
+        impact = max((technique_impact(t) for t in techniques if is_credible(t)), default=0.0)
 
     intel = alert.get("threat_intel") or {}
     verdict = intel.get("verdict", "unknown")
@@ -97,7 +111,10 @@ def score_alert(
         iocs = intel.get(verdict, [])
         share = 1.0 if verdict == "malicious" else 0.4
         shown = ", ".join(iocs[:3]) + (f" and {len(iocs) - 3} more" if len(iocs) > 3 else "")
-        add("threat_intel", share * config.SCORE_INTEL_MAX, f"{verdict} indicator: {shown}")
+        old = set(iocs) <= set(intel.get("stale") or [])
+        share *= 0.5 if old else 1.0
+        note = " (provider data is old, counted half)" if old else ""
+        add("threat_intel", share * config.SCORE_INTEL_MAX, f"{verdict} indicator: {shown}{note}")
 
     sigma = alert.get("sigma") or []
     if sigma:
@@ -122,7 +139,7 @@ def score_alert(
     excess = sum(item["points"] for item in breakdown) - score
     if excess > 0:
         breakdown.append({"factor": "cap", "points": -excess, "reason": "score is capped at 100"})
-    floor = _floor(severity, impact, verdict)
+    floor = _floor(severity, impact, "stale" if verdict == "malicious" and old else verdict)
     if floor and score < floor[0]:
         breakdown.append({"factor": "minimum", "points": floor[0] - score, "reason": floor[1]})
         score = floor[0]

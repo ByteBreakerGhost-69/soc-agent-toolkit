@@ -38,6 +38,20 @@ def _indicators(result: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(rows.values(), key=lambda r: (order.get(r["verdict"], 4), r["ioc"]))
 
 
+def _sources(row: dict[str, Any]) -> str:
+    """Per provider: what it said and how old that is."""
+    parts = []
+    for name, source in (row.get("sources") or {}).items():
+        text = f"{name}: {source['status'].replace('_', ' ')}"
+        if source.get("data_updated"):
+            text += f", data from {source['data_updated'][:10]}" + (" (old)" if source.get("stale") else "")
+        parts.append(text)
+    if parts:
+        checked = next(iter(row["sources"].values()))["checked_at"]
+        parts.append(f"checked {_time(checked)}" + (" (from cache)" if row.get("cached") else ""))
+    return "; ".join(parts) or "not checked"
+
+
 def _timeline(incident: dict[str, Any], alerts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     members = [alerts[alert_id] for alert_id in incident["alert_ids"]]
     return sorted(members, key=lambda a: (a.get("first_seen") is None, a.get("first_seen") or ""))
@@ -98,7 +112,11 @@ def _html_incident(incident: dict[str, Any], alerts: dict[str, dict[str, Any]]) 
         f'<div class="soft">{escape(incident["id"])}, {span}, {incident["event_count"]} event(s)</div></div></header>'
     ]
     if incident["attack_chains"]:
-        chains = "".join(f"<li>{escape(c['name'])}</li>" for c in incident["attack_chains"])
+        chains = "".join(
+            f"<li>{'' if c['confirmed'] else 'Possible: '}{escape(c['name'])} "
+            f'<span class="soft">({escape(c["order_note"])})</span></li>'
+            for c in incident["attack_chains"]
+        )
         parts.append(f'<div class="chain"><b>Attack chain</b><ul>{chains}</ul></div>')
 
     facts = []
@@ -119,6 +137,21 @@ def _html_incident(incident: dict[str, Any], alerts: dict[str, dict[str, Any]]) 
         )
         facts.append(f"<dt>ATT&amp;CK</dt><dd>{links}</dd>")
     parts.append(f"<dl>{''.join(facts)}</dl>")
+
+    if incident["techniques"]:
+        proof = "".join(
+            f"<tr><td class=mono>{escape(t['technique_id'])}</td><td>{escape(str(t.get('basis')))}, "
+            f"{escape(str(t.get('confidence')))} confidence</td>"
+            f"<td>{escape(defang_text('; '.join(e['reason'] for e in t.get('evidence', [])[:4])))}</td></tr>"
+            for t in incident["techniques"]
+        )
+        parts.append(
+            "<h4>Evidence for the techniques</h4><div class=scroll><table><thead><tr><th>Technique</th><th>Basis</th>"
+            f"<th>Seen in</th></tr></thead><tbody>{proof}</tbody></table></div>"
+        )
+    if incident["assumptions"]:
+        notes = "".join(f"<li>{escape(note)}</li>" for note in incident["assumptions"])
+        parts.append(f"<h4>Assumptions to check</h4><ul>{notes}</ul>")
 
     actions = "".join(f"<li>{escape(action)}</li>" for action in incident["recommended_actions"])
     parts.append(f"<h4>Recommended actions</h4><ol>{actions}</ol>")
@@ -176,13 +209,13 @@ def render_html(result: dict[str, Any], title: str = "Security incident report")
     indicators = _indicators(result)
     rows = "".join(
         f"<tr><td class=mono>{escape(defang(r['ioc']))}</td><td>{escape(r['type'])}</td>"
-        f"<td>{escape(r['verdict'])}</td><td>{escape(', '.join(r.get('providers_used', [])) or 'not checked')}</td>"
+        f"<td>{escape(r['verdict'])}</td><td>{escape(_sources(r))}</td>"
         f"<td class=mono>{' '.join(escape(i) for i in r['incidents'][:5])}</td></tr>"
         for r in indicators[:200]
     )
     table = (
         "<h2>Indicators</h2><div class=scroll><table><thead><tr><th>Indicator</th><th>Type</th><th>Verdict</th>"
-        f"<th>Checked by</th><th>Incidents</th></tr></thead><tbody>{rows}</tbody></table></div>"
+        f"<th>Sources</th><th>Incidents</th></tr></thead><tbody>{rows}</tbody></table></div>"
         if rows
         else ""
     )
@@ -239,7 +272,7 @@ def render_markdown(result: dict[str, Any], title: str = "Security incident repo
             f"{incident['id']}, {_time(incident['first_seen'])}, {incident['event_count']} event(s)",
             "",
         ]
-        lines += [f"- **Attack chain:** {_md(chain['name'])}" for chain in incident["attack_chains"]]
+        lines += [f"- **{'Attack' if chain['confirmed'] else 'Possible'} chain:** {_md(chain['name'])} ({chain['order_note']})" for chain in incident["attack_chains"]]
         entities = incident["entities"]
         for label, values in (
             ("Hosts", entities["hosts"]),
@@ -251,6 +284,10 @@ def render_markdown(result: dict[str, Any], title: str = "Security incident repo
         if incident["techniques"]:
             names = ", ".join(f"{t['technique_id']} {_md(t['technique'])}" for t in incident["techniques"])
             lines.append(f"- **ATT&CK:** {names}")
+        lines += [f"- **Assumed:** {_md(note)}" for note in incident["assumptions"]]
+        for entry in incident["techniques"]:
+            reasons = "; ".join(e["reason"] for e in entry.get("evidence", [])[:3])
+            lines.append(f"  - {entry['technique_id']}: {entry.get('basis')}, {entry.get('confidence')}: {_md(reasons)}")
         lines += ["", "**Recommended actions**", ""]
         lines += [f"{n}. {action}" for n, action in enumerate(incident["recommended_actions"], 1)]
         lines += ["", "| Time | Tier | Alert | Path |", "| --- | --- | --- | --- |"]

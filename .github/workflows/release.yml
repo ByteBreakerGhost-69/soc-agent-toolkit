@@ -1,32 +1,58 @@
 name: Publish to PyPI
 
+# Creating a GitHub release with the tag vX.Y.Z publishes that version.
 on:
   release:
     types: [published]
-  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tag, package version and changelog agree
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python scripts/check_version.py "$TAG"
+      - run: python -m pip install -e ".[dev]" build twine
+      - run: pytest -q
+      - run: python -m build && twine check --strict dist/*
+      - name: Smoke test of the wheel and the source archive
+        run: |
+          for artifact in dist/*.whl dist/*.tar.gz; do
+            python -m venv --clear /tmp/smoke
+            /tmp/smoke/bin/pip install "$artifact"
+            /tmp/smoke/bin/soc-agent doctor
+            /tmp/smoke/bin/soc-agent evaluate benchmarks/synthetic.json --min-precision 0.9 --min-recall 0.8
+          done
+      - name: Record the hashes
+        run: |
+          (cd dist && sha256sum *) | tee SHA256SUMS
+          { echo '### SHA-256'; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
   publish:
-    name: Build and publish package
+    name: Publish exactly what was tested
+    needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       id-token: write
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/download-artifact@v4
         with:
-          python-version: "3.12"
-
-      - name: Install build
-        run: python -m pip install --upgrade build
-
-      - name: Build package
-        run: python -m build
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          print-hash: true

@@ -82,7 +82,7 @@ class TestLoginAttacks:
         assert self.run(20) == (["T1110"], 7)
 
     def test_password_spray(self):
-        assert self.run(20, users=10) == (["T1110.003"], 7)
+        assert self.run(20, users=10) == (["T1110.003"], 8)
 
 
 class TestScore:
@@ -137,7 +137,8 @@ class TestCorrelation:
     def test_no_order_is_claimed_without_timestamps(self):
         failures = alert("f", mitre=[technique("T1110")], severity=7, ts=None)
         login = alert("s", "sshd: Successful login", ts=None, severity=1)
-        assert all(i["attack_chains"] == [] for i in self.incidents(failures, login))
+        chains = [c for i in self.incidents(failures, login) for c in i["attack_chains"]]
+        assert [(c["order"], c["confirmed"]) for c in chains] == [("unknown", False)]
 
     def test_target_becomes_source(self):
         first = alert("a", "Exploit", mitre=[technique("T1190")])
