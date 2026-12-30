@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from . import config
+from . import config, network
 from .iocs import defang
 from .logging_setup import get_logger
 
@@ -79,6 +79,7 @@ def build_payload(incident: dict[str, Any], style: str) -> dict[str, Any]:
 def send(url: str, incident: dict[str, Any], style: str | None = None) -> bool:
     """Deliver one notification. The URL is a secret, so errors never include it."""
     validate_url(url)
+    network.check(url)
     try:
         response = requests.post(
             url,

@@ -7,8 +7,8 @@ import anthropic
 import httpx
 import pytest
 
-from soc_agent_toolkit import config, run_pipeline, summarizer
-from soc_agent_toolkit.agent import AgentError, Investigator
+from soc_agent_toolkit import ai, config, run_pipeline, summarizer
+from soc_agent_toolkit.agent import Investigator
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "ransomware_intrusion.ndjson"
 
@@ -46,7 +46,7 @@ def test_same_input_gives_the_same_incidents(result):
 
 def test_offline_makes_no_request(providers, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    monkeypatch.setattr(anthropic, "Anthropic", lambda: pytest.fail("used the AI while offline"))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **k: pytest.fail("used the AI while offline"))
     calls = providers(lambda r: httpx.Response(500))
     result = run_pipeline([{"signature": "x", "src_ip": "8.8.8.8", "severity": 9}], offline=True)
     assert (calls, result["summary_source"]) == ([], "offline")
@@ -97,7 +97,8 @@ def claude(monkeypatch):
     def install(*responses):
         client = FakeClient(*responses)
         monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-        monkeypatch.setattr(anthropic, "Anthropic", lambda: client)
+        monkeypatch.setenv("SOC_AI_PROVIDER", "claude")
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
         return client
 
     return install
@@ -105,7 +106,7 @@ def claude(monkeypatch):
 
 def test_ai_summary(claude, result):
     client = claude(("end_turn", text("Ransomware on FS01")))
-    assert summarizer.summarize(result) == ("Ransomware on FS01", "claude")
+    assert summarizer.summarize(result, use_ai=True) == ("Ransomware on FS01", "claude")
     assert "INC-" in client.requests[0]["messages"][0]["content"]
 
 
@@ -117,19 +118,19 @@ def test_ai_summary(claude, result):
 )  # fmt: skip
 def test_ai_problems_fall_back_to_the_offline_summary(claude, result, response):
     claude(response)
-    summary, source = summarizer.summarize(result)
+    summary, source = summarizer.summarize(result, use_ai=True)
     assert source == "offline" and "P1" in summary
 
 
 class TestInvestigator:
-    def test_tool_loop_and_follow_up(self, result):
+    def test_tool_loop_and_follow_up(self, result, claude):
         incident = result["incidents"][0]["id"]
-        client = FakeClient(
+        client = claude(
             ("tool_use", tool("list_incidents", min_tier="P1"), tool("get_incident", incident_id=incident)),
             ("end_turn", text("FS01 was first.")),
             ("end_turn", text("At 01:12.")),
         )
-        agent, seen = Investigator(result, client), []
+        agent, seen = Investigator(result), []
         assert agent.ask("Which host?", on_tool=lambda name, _: seen.append(name)) == "FS01 was first."
         assert agent.ask("When?") == "At 01:12."
         assert seen == ["list_incidents", "get_incident"]
@@ -143,21 +144,21 @@ class TestInvestigator:
         [("get_alert", {"alert_id": "nope"}), ("get_incident", {}), ("get_incident", {"x": 1}), ("rm", {}),
          ("search_alerts", {"text": " "}), ("list_incidents", {"min_tier": "P9"})],
     )  # fmt: skip
-    def test_bad_tool_calls_are_errors_not_crashes(self, result, name, arguments):
-        assert Investigator(result, FakeClient()).call_tool(name, arguments)[1] is True
+    def test_bad_tool_calls_are_errors_not_crashes(self, result, claude, name, arguments):
+        assert (claude(), Investigator(result))[1].call_tool(name, arguments)[1] is True
 
-    def test_tools_return_evidence(self, result):
-        agent = Investigator(result, FakeClient())
+    def test_tools_return_evidence(self, result, claude):
+        agent = (claude(), Investigator(result))[1]
         found = json.loads(agent.call_tool("search_alerts", {"text": "RCLONE"})[0])
         assert found["total"] == 1
         detail = json.loads(agent.call_tool("get_alert", {"alert_id": found["alerts"][0]["id"]})[0])
         assert "remote:dump" in detail["raw"]
         assert "PowerShell" in agent.call_tool("lookup_technique", {"query": "T1059.001"})[0]
 
-    def test_only_known_indicators_can_be_looked_up(self, result, providers):
+    def test_only_known_indicators_can_be_looked_up(self, result, claude, providers):
         # Text planted in a log must not turn the lookup into an exfiltration channel.
         calls = providers(lambda r: httpx.Response(404), keys=("virustotal",))
-        agent = Investigator(result, FakeClient(("end_turn", text("ok"))))
+        agent = (claude(("end_turn", text("ok"))), Investigator(result))[1]
         content, is_error = agent.call_tool("check_indicator", {"indicator": "stolen-data.evil.com"})
         assert is_error and "Only indicators" in content and calls == []
         assert agent.call_tool("check_indicator", {"indicator": "203.0.113.66"})[1] is False
@@ -165,35 +166,35 @@ class TestInvestigator:
         assert agent.call_tool("check_indicator", {"indicator": "example.org"})[1] is False
         assert len(calls) == 2
 
-    def test_offline_has_no_lookup_tool(self, result):
-        agent = Investigator(result, FakeClient(), allow_lookups=False)
+    def test_offline_has_no_lookup_tool(self, result, claude):
+        agent = (claude(), Investigator(result, allow_lookups=False))[1]
         assert agent.call_tool("check_indicator", {"indicator": "203.0.113.66"})[1] is True
 
-    def test_failed_question_leaves_the_conversation_usable(self, result):
-        client = FakeClient(
+    def test_failed_question_leaves_the_conversation_usable(self, result, claude):
+        client = claude(
             ("tool_use", tool("list_incidents")),
             api_error(anthropic.RateLimitError, 429),
             ("end_turn", text("fine")),
         )
-        agent = Investigator(result, client)
-        with pytest.raises(AgentError, match="rate limit"):
+        agent = Investigator(result)
+        with pytest.raises(ai.AIError, match="rate limit"):
             agent.ask("first")
         assert agent.ask("second") == "fine"
         assert [m["content"] for m in client.requests[-1]["messages"]] == ["second"]
 
     @pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
-    def test_incomplete_answers_are_errors(self, result, stop):
-        with pytest.raises(AgentError):
-            Investigator(result, FakeClient((stop, text("x")))).ask("q")
+    def test_incomplete_answers_are_errors(self, result, claude, stop):
+        with pytest.raises(ai.AIError):
+            (claude((stop, text("x"))), Investigator(result))[1].ask("q")
 
-    def test_turn_limit(self, result, monkeypatch):
+    def test_turn_limit(self, result, claude, monkeypatch):
         monkeypatch.setattr(config, "AGENT_MAX_TURNS", 2)
-        client = FakeClient(*[("tool_use", tool("list_incidents"))] * 2)
-        with pytest.raises(AgentError, match="after 2 steps"):
-            Investigator(result, client).ask("q")
+        claude(*[("tool_use", tool("list_incidents"))] * 2)
+        with pytest.raises(ai.AIError, match="after 2 steps"):
+            Investigator(result).ask("q")
 
-    def test_needs_a_key(self, result):
-        with pytest.raises(AgentError, match="ANTHROPIC_API_KEY"):
+    def test_needs_a_provider(self, result):
+        with pytest.raises(ai.AIError, match="soc-agent setup"):
             Investigator(result)
 
 

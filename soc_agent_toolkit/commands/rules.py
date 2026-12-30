@@ -35,10 +35,21 @@ def _check(args: Namespace) -> int:
         ruleset = sigma.load_rules(args.paths, include_builtin=False)
     except FileNotFoundError as exc:
         raise InputError(f"Rules not found: {exc.args[0]}") from exc
-    for path, reason in ruleset.errors:
-        console.print(f"[red]not usable[/red] {safe(path)}: {safe(reason)}")
-    console.print(f"{len(ruleset.rules)} rule(s) usable, {len(ruleset.errors)} not usable")
-    return EXIT_FINDINGS if ruleset.errors else EXIT_OK
+    report = ruleset.compatibility()
+    if args.json:
+        print_json(report)
+        return EXIT_FINDINGS if report["rejected"] else EXIT_OK
+    for entry in report["rejected"]:
+        console.print(f"[red]rejected[/red] {safe(entry['path'])}: {safe(entry['reason'])}")
+    for entry in report["no_matching_log_source"]:
+        console.print(f"[yellow]no events[/yellow] {safe(entry['path'])}: {safe(entry['reason'])}")
+    console.print(
+        f"{report['total']} rule(s): {report['supported']} supported, "
+        f"{len(report['no_matching_log_source'])} without a matching log source, {len(report['rejected'])} rejected"
+    )
+    for reason, count in report["rejected_by_reason"].items():
+        console.print(f"  [dim]{count} × {safe(reason)}[/dim]")
+    return EXIT_FINDINGS if report["rejected"] else EXIT_OK
 
 
 def _test(args: Namespace, ruleset: sigma.RuleSet) -> int:

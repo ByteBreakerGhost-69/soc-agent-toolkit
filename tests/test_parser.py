@@ -156,6 +156,25 @@ class TestVendors:
         )  # fmt: skip
         assert (alert["process"], alert["user"], alert["host"]) == ("C:\\a.exe", "bob", "PC2")
 
+    @pytest.mark.parametrize("newline", ["\r\n", "\n"])
+    def test_get_winevent_export_without_event_data(self, newline):
+        # Select-Object * | ConvertTo-Json gives only the rendered text.
+        text = newline.join(["A new process has been created.", "", "Creator Subject:", "\tAccount Name:\t\tann",
+                             "Target Subject:", "\tAccount Name:\t\t-", "Process Information:",
+                             "\tNew Process Name:\tC:\\Windows\\System32\\vssadmin.exe",
+                             "\tProcess Command Line:\tvssadmin delete shadows /all"])  # fmt: skip
+        alert = one({"Id": 4688, "LogName": "Security", "MachineName": "PC1", "Message": text,
+                     "ProviderName": "Microsoft-Windows-Security-Auditing", "TimeCreated": "/Date(1735725600000)/"})  # fmt: skip
+        assert alert["command_line"] == "vssadmin delete shadows /all"
+        assert (alert["user"], alert["host"], alert["timestamp"]) == ("ann", "PC1", "2025-01-01T10:00:00Z")
+
+    def test_get_winevent_failed_logon(self):
+        text = ("An account failed to log on.\r\n\r\nSubject:\r\n\tAccount Name:\t\tPC1$\r\n\r\n"
+                "Account For Which Logon Failed:\r\n\tAccount Name:\t\tadmin\r\n\r\n"
+                "Network Information:\r\n\tSource Network Address:\t203.0.113.9\r\n")  # fmt: skip
+        alert = one({"Id": 4625, "LogName": "Security", "MachineName": "PC1", "Message": text})
+        assert (alert["user"], alert["src_ip"]) == ("admin", "203.0.113.9")
+
     def test_wazuh(self):
         alert = one(
             {"timestamp": "2025-01-01T10:00:00.000+0000", "agent": {"name": "web01"}, "data": {"srcip": "8.8.4.4"},

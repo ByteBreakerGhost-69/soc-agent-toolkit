@@ -14,19 +14,20 @@ domain names are answered locally.
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
-from . import config
+from . import config, network, settings
 from .cache import get_cache
 from .iocs import detect_hash_type, extract_iocs, is_internal_domain, is_ip, is_private_ip
 from .logging_setup import get_logger
+from .timeutil import normalize_timestamp, now_iso, parse_timestamp
 
 logger = get_logger(__name__)
 
@@ -42,18 +43,22 @@ class _Request:
     provider: str
     url: str
     headers: dict[str, str]
-    parse: Callable[[dict[str, Any]], tuple[dict[str, Any], float]]
+    parse: Callable[[dict[str, Any]], tuple[dict[str, Any], float | None]]
     params: dict[str, Any] = field(default_factory=dict)
 
 
 def _key(name: str) -> str | None:
-    return os.environ.get(config.API_KEY_VARS[name])
+    return settings.api_key(name)
 
 
 # --- Providers: request and response mapping ---------------------------------------------
 
 
-def _parse_abuseipdb(body: dict[str, Any]) -> tuple[dict[str, Any], float]:
+# A parser returns (details, score). The score is None when the provider answered
+# but has no information: "never reported" is not the same as "clean".
+
+
+def _parse_abuseipdb(body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
     data = body["data"]
     score = float(data.get("abuseConfidenceScore") or 0)
     return {
@@ -62,22 +67,28 @@ def _parse_abuseipdb(body: dict[str, Any]) -> tuple[dict[str, Any], float]:
         "country": data.get("countryCode"),
         "isp": data.get("isp"),
         "is_tor": data.get("isTor"),
-    }, score
+        "data_updated": normalize_timestamp(data.get("lastReportedAt")),
+    }, score if score or data.get("totalReports") else None
 
 
-def _parse_virustotal(body: dict[str, Any]) -> tuple[dict[str, Any], float]:
+def _parse_virustotal(body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
     attributes = body["data"]["attributes"]
     stats = attributes.get("last_analysis_stats") or {}
-    details = {"stats": stats}
+    details = {"stats": stats, "data_updated": normalize_timestamp(attributes.get("last_analysis_date"))}
     for key in ("country", "as_owner", "registrar", "type_description", "meaningful_name"):
         if attributes.get(key):
             details[key] = attributes[key]
+    if not sum(stats.values()):
+        return details, None
     return details, min(100.0, stats.get("malicious", 0) * config.VT_MALICIOUS_VOTE_WEIGHT)
 
 
-def _parse_otx(body: dict[str, Any]) -> tuple[dict[str, Any], float]:
-    pulses = body["pulse_info"].get("count", 0)
-    return {"pulse_count": pulses}, min(float(config.OTX_SCORE_CAP), pulses * config.OTX_PULSE_WEIGHT)
+def _parse_otx(body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
+    info = body["pulse_info"]
+    pulses = info.get("count", 0)
+    updated = max((str(p.get("modified") or "") for p in info.get("pulses") or []), default="")
+    details = {"pulse_count": pulses, "data_updated": normalize_timestamp(updated)}
+    return details, None if not pulses else min(float(config.OTX_SCORE_CAP), pulses * config.OTX_PULSE_WEIGHT)
 
 
 def _requests_for(kind: str, value: str) -> list[_Request]:
@@ -129,6 +140,21 @@ def combine_scores(scores: dict[str, float]) -> float:
     return 0.75 * max(reputations) + 0.25 * sum(reputations) / len(reputations)
 
 
+def _is_stale(updated: str | None) -> bool:
+    """True when the provider's data is too old to say much about today."""
+    when = parse_timestamp(updated)
+    return bool(when and (datetime.now(timezone.utc) - when).days > config.INTEL_STALE_DAYS)
+
+
+def _agreement(result: dict[str, Any]) -> str:
+    """How many sources stand behind the verdict, such as "1 of 3 sources"."""
+    sources = result["sources"].values()
+    against = sum(1 for s in sources if s["status"] in ("malicious", "suspicious"))
+    if result["verdict"] == "clean":
+        against = sum(1 for s in sources if s["status"] == "clean")
+    return f"{against} of {len(sources)} sources"
+
+
 def _finalize(result: dict[str, Any], scores: dict[str, float]) -> dict[str, Any]:
     if not scores:
         result["note"] = (
@@ -157,6 +183,7 @@ async def _fetch(client: httpx.AsyncClient, request: _Request) -> tuple[dict[str
     """Return (body, error). Error text never contains the URL or the key."""
     if time.monotonic() < _paused_until.get(request.provider, 0):
         return None, "paused after a quota or authentication error"
+    network.check(request.url)
     try:
         response = await client.get(request.url, headers=request.headers, params=request.params)
         if response.status_code == 200:
@@ -191,29 +218,41 @@ async def lookup(client: httpx.AsyncClient, kind: str, value: str) -> dict[str, 
     requests = _requests_for(kind, value)
     # A cached answer is only good for the set of providers it came from.
     providers = ",".join(request.provider for request in requests)
-    cache_key = f"v2:{kind}:{value}:{providers}"
+    cache_key = f"v3:{kind}:{value}:{providers}"
     if requests and (hit := get_cache().get(cache_key)) is not None:
         return {**hit, "cached": True}
 
     scores: dict[str, float] = {}
+    result["sources"] = {}
+    checked_at = now_iso()
     responses = await asyncio.gather(*(_fetch(client, request) for request in requests))
     for request, (body, error) in zip(requests, responses, strict=True):
         if body is not None:
             try:
-                result[request.provider], scores[request.provider] = request.parse(body)
+                details, score = request.parse(body)
+                result[request.provider] = details
                 result["providers_used"].append(request.provider)
+                updated = details.pop("data_updated", None)
+                source = {"status": "no_information", "checked_at": checked_at, "data_updated": updated}
+                if score is not None:
+                    scores[request.provider] = score
+                    source |= {"status": _verdict_from_score(score), "score": round(score, 1), "stale": _is_stale(updated)}
+                result["sources"][request.provider] = source
                 continue
             except (KeyError, TypeError, AttributeError):
                 error = "unexpected response"
         if error == "HTTP 404":  # asked and answered: the provider does not know this IOC
             result["providers_used"].append(request.provider)
             result[request.provider] = {"note": "not found"}
+            result["sources"][request.provider] = {"status": "no_information", "checked_at": checked_at}
             continue
         result.setdefault("errors", {})[request.provider] = error
+        result["sources"][request.provider] = {"status": "failed", "checked_at": checked_at, "error": error}
     if result["providers_used"] and not scores:
         result["note"] = "Not known to the configured providers"
     else:
         _finalize(result, scores)
+    result["agreement"] = _agreement(result)
     if result["providers_used"] and "errors" not in result:
         get_cache().set(cache_key, result, ttl_seconds=config.ENRICHMENT_CACHE_TTL_SECONDS)
     return result
@@ -293,6 +332,14 @@ def summarize_intel(enrichment: dict[str, dict[str, Any]]) -> dict[str, Any]:
     for ioc, result in enrichment.items():
         by_verdict.setdefault(result.get("verdict", "unknown"), []).append(ioc)
         providers.update(result.get("providers_used", []))
+    failed = sorted({p for r in enrichment.values() for p, s in (r.get("sources") or {}).items() if s["status"] == "failed"})
+    stale = [
+        ioc
+        for ioc, r in enrichment.items()
+        if r.get("verdict") in ("malicious", "suspicious")
+        and all(s.get("stale") for s in r.get("sources", {}).values() if s["status"] in ("malicious", "suspicious"))
+        and r.get("sources")
+    ]
     verdict = next((v for v in ("malicious", "suspicious", "clean") if v in by_verdict), "unknown")
     return {
         "verdict": verdict,
@@ -300,4 +347,6 @@ def summarize_intel(enrichment: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "suspicious": by_verdict.get("suspicious", []),
         "checked": sum(len(by_verdict.get(v, [])) for v in ("malicious", "suspicious", "clean")),
         "providers": sorted(providers),
+        "failed_providers": failed,
+        "stale": stale,
     }

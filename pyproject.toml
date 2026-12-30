@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soc-agent-toolkit"
-version = "0.2.0"
+version = "0.3.0"
 description = "Turn raw security logs into prioritized, explained incidents: Sigma, MITRE ATT&CK, correlation, threat intel and AI investigation"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -49,6 +49,7 @@ dependencies = [
     "anthropic>=0.100",
     "httpx>=0.27",
     "python-dateutil>=2.9",
+    "prompt-toolkit>=3.0.36",
     "pyyaml>=6.0",
     "rich>=13.7",
 ]

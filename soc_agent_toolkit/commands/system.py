@@ -14,11 +14,11 @@ import requests
 from rich import box
 from rich.table import Table
 
-from .. import __version__, config, mitre, sigma
+from .. import __version__, ai, config, mitre, settings, sigma
 from ..cases import CaseStore
 from .common import EXIT_OK, EXIT_RUNTIME_ERROR, console, print_json, safe
-
-_LABELS = {"virustotal": "VirusTotal", "abuseipdb": "AbuseIPDB", "otx": "AlienVault OTX", "claude": "Claude AI"}
+from .setup import label
+from .ui import action, hook
 
 
 def cmd_version(_: Namespace) -> int:
@@ -27,29 +27,33 @@ def cmd_version(_: Namespace) -> int:
 
 
 def status_data() -> dict[str, Any]:
+    chosen = ai.selection()
     return {
         "version": __version__,
         "python": platform.python_version(),
         "platform": platform.system(),
         "attack_version": mitre.attack_version(),
         "builtin_rules": len(sigma.load_rules().rules),
-        "model": config.ANTHROPIC_MODEL,
+        "ai": {
+            "provider": chosen.provider.id if chosen else None,
+            "model": chosen.model if chosen else None,
+            "problem": ai.problem(),
+        },
         "integrations": config.configured_integrations(),
     }
 
 
-def status_table(data: dict[str, Any]) -> Table:
-    table = Table(box=box.SIMPLE, show_header=False, pad_edge=False)
-    table.add_column(style="bold")
-    table.add_column()
-    table.add_row("Version", f"{data['version']} (Python {data['python']}, {data['platform']})")
-    table.add_row("Detection", f"{data['builtin_rules']} built-in Sigma rules, ATT&CK v{data['attack_version']}")
-    for name, configured in data["integrations"].items():
-        state = "[green]key set[/green]" if configured else f"[dim]off, set {config.API_KEY_VARS[name]}[/dim]"
-        if name == "claude" and configured:
-            state += f" ({safe(data['model'])})"
-        table.add_row(_LABELS[name], state)
-    return table
+def ai_line() -> str:
+    """The AI in use, or what to do about it, as Rich markup."""
+    chosen, reason = ai.selection(), ai.problem()
+    if chosen and not reason:
+        return f"{safe(chosen.model)} [dim]· {chosen.provider.label}[/dim]"
+    return "[dim]off[/dim]" if chosen is None else f"[yellow]{safe(reason)}[/yellow]"
+
+
+def intel_line() -> str:
+    ready = [label(name) for name in config.THREAT_INTEL if settings.api_key(name)]
+    return ", ".join(ready) or "[dim]off[/dim]"
 
 
 def cmd_status(args: Namespace) -> int:
@@ -57,7 +61,11 @@ def cmd_status(args: Namespace) -> int:
     if args.json:
         print_json(data)
     else:
-        console.print(status_table(data))
+        action("Status")
+        hook(f"[dim]version[/dim]       {data['version']} (Python {data['python']}, {data['platform']})")
+        hook(f"[dim]detection[/dim]     {data['builtin_rules']} Sigma rules, ATT&CK v{data['attack_version']}", first=False)
+        hook(f"[dim]AI[/dim]            {ai_line()}", first=False)
+        hook(f"[dim]threat intel[/dim]  {intel_line()}", first=False)
     return EXIT_OK
 
 
@@ -81,7 +89,7 @@ def cmd_doctor(args: Namespace) -> int:
     checks: list[tuple[str, bool, str]] = [
         ("Python", sys.version_info >= (3, 10), platform.python_version()),
     ]
-    for module in ("requests", "httpx", "rich", "yaml", "dateutil", "anthropic"):
+    for module in ("requests", "httpx", "rich", "yaml", "dateutil", "prompt_toolkit", "anthropic"):
         try:
             import_module(module)
             checks.append((module, True, "available"))
@@ -101,14 +109,16 @@ def cmd_doctor(args: Namespace) -> int:
     except (OSError, sqlite3.Error) as exc:
         checks.append(("Case database", False, str(exc)))
     configured = config.configured_integrations()
-    checks.append(("Integrations", True, f"{sum(configured.values())}/{len(configured)} configured"))
+    intel = sum(configured[name] for name in config.THREAT_INTEL)
+    checks.append(("Threat intelligence", True, f"{intel}/{len(config.THREAT_INTEL)} keys set"))
+    chosen = ai.selection()
+    checks.append(("AI", chosen is None or not ai.problem(), ai.problem() or f"{chosen and chosen.model}"))
 
     if args.network:
         for name, url in (
             ("VirusTotal", "https://www.virustotal.com"),
             ("AbuseIPDB", "https://api.abuseipdb.com"),
             ("AlienVault OTX", "https://otx.alienvault.com"),
-            ("Claude API", "https://api.anthropic.com"),
         ):
             try:
                 response = requests.get(url, timeout=config.HTTP_TIMEOUT_SECONDS)

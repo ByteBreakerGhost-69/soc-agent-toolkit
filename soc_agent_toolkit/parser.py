@@ -288,6 +288,44 @@ def _flat_windows(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# Labels in the rendered English text of an event -> EventData field.
+_MESSAGE_FIELDS = {
+    "process command line": "CommandLine",
+    "new process name": "NewProcessName",
+    "creator process name": "ParentProcessName",
+    "source network address": "IpAddress",
+    "client address": "IpAddress",
+    "logon type": "LogonType",
+    "service name": "ServiceName",
+    "service file name": "ServiceFileName",
+    "ticket encryption type": "TicketEncryptionType",
+    "task name": "TaskName",
+    "group name": "TargetUserName",
+}
+
+
+def _fields_from_message(message: str, is_sysmon: bool) -> dict[str, str]:
+    """Recover EventData from the text that Get-WinEvent shows, when the data itself was not exported."""
+    found: dict[str, str] = {}
+    accounts: list[str] = []
+    for line in message[:MAX_TEXT_FOR_IOCS].splitlines():
+        label, separator, value = line.strip().partition(":")
+        value = value.strip()
+        if not separator or value in ("", "-"):
+            continue
+        if is_sysmon:  # already "CommandLine: ...", with the field's real name
+            if label.isalnum():
+                found.setdefault(label, value)
+        elif label.lower() == "account name":
+            accounts.append(value)
+        elif label.lower() in _MESSAGE_FIELDS:
+            found.setdefault(_MESSAGE_FIELDS[label.lower()], value)
+    if accounts:
+        found["SubjectUserName"] = accounts[0]
+        found.setdefault("TargetUserName", accounts[-1])
+    return found
+
+
 def _windows_event_id(flat: _Fields) -> int | None:
     value = flat.text(
         "EventID", "Event_ID", "EventId", "event_id", "winlog.event_id", "Event.System.EventID",
@@ -306,6 +344,10 @@ def _parse_windows(raw: dict[str, Any], raw_text: str) -> dict[str, Any] | None:
     channel = f.text("Channel", "winlog.channel", "LogName") or ""
     provider = f.text("ProviderName", "Provider_Name", "winlog.provider_name", "Provider.Name", "SourceName") or ""
     is_sysmon = "sysmon" in f"{channel} {provider}".lower()
+    text = f.text("Message", "message", "RenderedDescription")
+    if text and "\n" in text:
+        event = {**_fields_from_message(text, is_sysmon), **event}
+        f = _Fields(event)
     catalog = SYSMON_EVENTS if is_sysmon else WINDOWS_SECURITY_EVENTS
     label = "Sysmon" if is_sysmon else "Windows"
     title, severity = catalog.get(event_id, (f"{channel or 'event'}", 2))
@@ -325,7 +367,7 @@ def _parse_windows(raw: dict[str, Any], raw_text: str) -> dict[str, Any] | None:
         src = src[7:]
     if src in ("::1", "127.0.0.1"):
         src = None
-    message = f.text("Message", "message", "RenderedDescription") or title
+    message = text or title
     if command_line:
         message = f"{title}: {command_line}"
     return _build(
@@ -337,7 +379,7 @@ def _parse_windows(raw: dict[str, Any], raw_text: str) -> dict[str, Any] | None:
         severity=severity,
         timestamp=f.get(
             "UtcTime", "TimeCreated", "@timestamp", "EventTime", "TimeGenerated", "SystemTime",
-            "TimeCreated.SystemTime", "TimeCreated.@SystemTime", "timestamp", "_time",
+            "TimeCreated.SystemTime", "TimeCreated.@SystemTime", "TimeCreated.value", "timestamp", "_time",
         ),
         source=provider or channel or "Windows",
         src=src,

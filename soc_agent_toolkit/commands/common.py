@@ -22,10 +22,10 @@ EXIT_INPUT_ERROR = 2
 EXIT_RUNTIME_ERROR = 3
 
 TIER_STYLE = {"P1": "bold red", "P2": "bold yellow", "P3": "cyan", "P4": "dim"}
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
-console = Console()
-err_console = Console(stderr=True)
+console = Console(highlight=False)
+err_console = Console(stderr=True, highlight=False)
 
 
 class InputError(ValueError):
@@ -34,7 +34,7 @@ class InputError(ValueError):
 
 def safe(value: Any) -> str:
     """Make log content harmless for the terminal and for Rich markup."""
-    return escape(_CONTROL_RE.sub(" ", "" if value is None else str(value)))
+    return escape(CONTROL_RE.sub(" ", "" if value is None else str(value)))
 
 
 def print_json(data: Any) -> None:

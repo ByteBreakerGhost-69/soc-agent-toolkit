@@ -23,7 +23,7 @@ from typing import Any
 
 import requests
 
-from . import config
+from . import config, network
 from .logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -141,7 +141,7 @@ MAX_TEXT = 8_000
 _COMPILED = [(tid, re.compile(pattern, re.IGNORECASE)) for tid, pattern in _PATTERNS]
 
 # A generic match says nothing new next to a more specific cousin. (Next to one
-# of its own sub-techniques it never does; _resolve handles that.)
+# of its own sub-techniques it never does; merge_techniques handles that.)
 _REDUNDANT_WITH = {"T1041": ("T1567", "T1071.004")}
 
 _WINDOWS_EVENT_TECHNIQUES = {
@@ -161,41 +161,108 @@ _WINDOWS_EVENT_TECHNIQUES = {
 
 _ID_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
 
+# How a technique was recognized -> (confidence, was the behaviour itself observed?).
+# "Inferred" means that somebody's words suggest it: a product's alert title, or
+# worse, any text that mentions it.
+EVIDENCE_SOURCES: dict[str, tuple[str, bool]] = {
+    "sensor": ("high", True),  # the product that raised the alert named the technique
+    "sigma_rule": ("high", True),
+    "event_id": ("high", True),
+    "login_pattern": ("high", True),
+    "command_line": ("high", True),
+    "signature_text": ("medium", False),
+    "message_text": ("low", False),
+    "technique_id_in_text": ("low", False),
+    "stix_name": ("low", False),
+}
+CONFIDENCE_ORDER = ("low", "medium", "high")
 
-def _resolve(ids: Iterable[str]) -> list[dict[str, Any]]:
-    resolved: dict[str, dict[str, Any]] = {}
-    for tid in ids:
+
+def with_evidence(entry: dict[str, Any], source: str, reason: str) -> dict[str, Any]:
+    """Attach one piece of evidence to a technique from the catalog."""
+    confidence, observed = EVIDENCE_SOURCES[source]
+    evidence = {"source": source, "confidence": confidence, "reason": reason}
+    return {**entry, "confidence": confidence, "basis": "observed" if observed else "inferred", "evidence": [evidence]}
+
+
+def merge_techniques(techniques: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Unite entries for the same technique; the strongest evidence decides its confidence."""
+    merged: dict[str, dict[str, Any]] = {}
+    for entry in techniques:
+        known = merged.get(entry["technique_id"])
+        if known is None:
+            merged[entry["technique_id"]] = {**entry, "evidence": list(entry.get("evidence") or [])}
+            continue
+        known["evidence"] += [e for e in entry.get("evidence") or [] if e not in known["evidence"]]
+        known["confidence"] = max(
+            known.get("confidence", "low"), entry.get("confidence", "low"), key=CONFIDENCE_ORDER.index
+        )
+        if entry.get("basis") == "observed":
+            known["basis"] = "observed"
+    # A generic technique says nothing new next to its own sub-technique, unless it is better proven.
+    for tid in list(merged):
+        specific = (f"{tid}.", *_REDUNDANT_WITH.get(tid, ()))
+        rank = CONFIDENCE_ORDER.index(merged[tid].get("confidence", "low"))
+        if any(
+            other.startswith(specific) and CONFIDENCE_ORDER.index(e.get("confidence", "low")) >= rank
+            for other, e in merged.items()
+        ):
+            del merged[tid]
+    return list(merged.values())
+
+
+def _match_text(text: str, source: str, where: str) -> list[dict[str, Any]]:
+    found = []
+    text = text[:MAX_TEXT]
+    for tid, pattern in _COMPILED:
+        match = pattern.search(text)
+        entry = technique(tid) if match else None
+        if match and entry:
+            words = " ".join(match.group(0).split())[:80]
+            found.append(with_evidence(entry, source, f'{where} contains "{words}"'))
+    for tid in dict.fromkeys(m.upper() for m in _ID_RE.findall(text)):
         entry = technique(tid)
         if entry:
-            resolved.setdefault(entry["technique_id"], entry)
-    for tid in list(resolved):
-        specific = (f"{tid}.", *_REDUNDANT_WITH.get(tid, ()))
-        if any(other.startswith(specific) for other in resolved):
-            del resolved[tid]
-    return list(resolved.values())
+            found.append(with_evidence(entry, "technique_id_in_text", f"{where} mentions {tid}"))
+    return found
 
 
 def map_technique(text: str) -> list[dict[str, Any]]:
-    """Techniques named in, or recognized from, free text."""
-    text = (text or "")[:MAX_TEXT]
-    ids = [match.upper() for match in _ID_RE.findall(text)]
-    ids += [tid for tid, pattern in _COMPILED if pattern.search(text)]
-    return _resolve(ids)
+    """Techniques that free text suggests."""
+    return merge_techniques(_match_text(text or "", "signature_text", "text"))
 
 
 def map_alert(alert: dict[str, Any], use_stix: bool = False) -> list[dict[str, Any]]:
-    """Techniques for a normalized alert, from hints, event ID and text."""
-    ids = [str(hint) for hint in alert.get("technique_hints") or []]
-    event_technique = _WINDOWS_EVENT_TECHNIQUES.get((alert.get("format", ""), str(alert.get("event_id"))))
+    """Techniques of a normalized alert, each with the evidence for it."""
+    found: list[dict[str, Any]] = []
+
+    def add(tid: str, source: str, reason: str) -> None:
+        entry = technique(tid)
+        if entry:
+            found.append(with_evidence(entry, source, reason))
+
+    for hint in alert.get("technique_hints") or []:
+        add(str(hint), "sensor", f"named by {alert.get('source') or 'the sensor'}")
+    for hit in alert.get("sigma") or []:
+        for tid in hit.get("techniques") or []:
+            add(tid, "sigma_rule", f"rule: {hit['title']}")
+    event_id = str(alert.get("event_id"))
+    event_technique = _WINDOWS_EVENT_TECHNIQUES.get((alert.get("format", ""), event_id))
     if event_technique:
-        ids.append(event_technique)
-    # The message often just repeats the signature or the command line.
-    texts = dict.fromkeys(str(alert.get(key) or "")[: MAX_TEXT // 3] for key in ("signature", "command_line", "message"))
-    text = "\n".join(filter(None, texts))
-    ids += [entry["technique_id"] for entry in map_technique(text)]
+        add(event_technique, "event_id", f"{alert['format']} event {event_id}")
+
+    command = str(alert.get("command_line") or "")
+    signature = str(alert.get("signature") or "")
+    message = str(alert.get("message") or "")
+    found += _match_text(command, "command_line", "command line")
+    if not alert.get("original_signature"):  # otherwise it is the title of a Sigma rule, counted above
+        found += _match_text(signature, "signature_text", "signature")
+    if message and message != signature and not (command and command in message):
+        found += _match_text(message, "message_text", "message")
     if use_stix:
-        ids += [entry["technique_id"] for entry in map_technique_stix(text) or []]
-    return _resolve(ids)
+        for entry in map_technique_stix(f"{signature}\n{message}") or []:
+            found.append(with_evidence(entry, "stix_name", "text contains the name of the technique"))
+    return merge_techniques(found)
 
 
 def enrich_alert_with_mitre(alert: dict[str, Any], use_stix: bool = False) -> dict[str, Any]:
@@ -213,6 +280,7 @@ def _download_stix_bundle() -> dict[str, Any] | None:
     if not url.startswith("https://"):
         logger.error("MITRE STIX URL must use HTTPS")
         return None
+    network.check(url)
     logger.info("Downloading the ATT&CK dataset (about 50 MB, cached in %s)", config.MITRE_CACHE_PATH)
     try:
         response = requests.get(url, timeout=60)
@@ -230,15 +298,23 @@ def _download_stix_bundle() -> dict[str, Any] | None:
 
 
 def _load_stix_bundle() -> dict[str, Any] | None:
+    """The cached dataset, refreshed when it is old. Offline, an old one is better than none."""
+    offline = network.is_offline()
     try:
         with open(config.MITRE_CACHE_PATH, encoding="utf-8") as handle:
             cached = json.load(handle)
-        if time.time() - cached["fetched_at"] < config.MITRE_CACHE_TTL_SECONDS:
+        age = time.time() - cached["fetched_at"]
+        if age < config.MITRE_CACHE_TTL_SECONDS or offline:
+            if age >= config.MITRE_CACHE_TTL_SECONDS:
+                logger.warning("Offline mode: using an ATT&CK dataset that is %d days old", age / 86400)
             return cached["bundle"]
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError) as exc:
-        logger.warning("ATT&CK cache unreadable, downloading again: %s", exc)
+        logger.warning("ATT&CK cache unreadable: %s", exc)
+    if offline:
+        logger.warning("Offline mode: no local ATT&CK dataset, --stix-mitre has no effect in this run")
+        return None
     return _download_stix_bundle()
 
 
@@ -264,4 +340,5 @@ def map_technique_stix(text: str) -> list[dict[str, Any]] | None:
             name = obj.get("name", "")
             if tid and " " in name:
                 _STIX_NAMES.append((re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE), tid))
-    return _resolve(tid for pattern, tid in _STIX_NAMES if pattern.search(text or ""))
+    found = [technique(tid) for pattern, tid in _STIX_NAMES if pattern.search((text or "")[:MAX_TEXT])]
+    return [entry for entry in found if entry]

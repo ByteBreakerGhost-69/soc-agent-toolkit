@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from importlib import resources
@@ -432,6 +433,23 @@ def parse_rule(data: Any, path: str = "<memory>") -> SigmaRule:
     )
 
 
+# Products and categories whose events the parser can produce. Rules for others
+# load, but nothing they look for can arrive under the names they use.
+_COVERED_PRODUCTS = {"windows", "linux", "aws"}
+_COVERED_CATEGORIES = {*_CATEGORY_EVENT_IDS, "webserver", "antivirus", "firewall", ""}
+
+
+def coverage_gap(rule: SigmaRule) -> str | None:
+    """Why a usable rule will probably never match, or None."""
+    product = str(rule.logsource.get("product") or "").lower()
+    category = str(rule.logsource.get("category") or "").lower()
+    if product and product not in _COVERED_PRODUCTS:
+        return f"no field mapping for product {product}"
+    if category not in _COVERED_CATEGORIES and product != "linux":
+        return f"no field mapping for category {category}"
+    return None
+
+
 @dataclass
 class RuleSet:
     rules: list[SigmaRule] = field(default_factory=list)
@@ -449,6 +467,18 @@ class RuleSet:
             candidates = [rule for rule in self.rules if _source_applies(rule.logsource, event)]
             self._by_source[key] = candidates
         return candidates
+
+    def compatibility(self) -> dict[str, Any]:
+        """Which rules work, which load without covered events, and which are rejected."""
+        gaps = [(rule, gap) for rule in self.rules if (gap := coverage_gap(rule))]
+        reasons = Counter(re.sub(r"'[^']*'|\".*?\"", "...", reason) for _, reason in self.errors)
+        return {
+            "total": len(self.rules) + len(self.errors),
+            "supported": len(self.rules) - len(gaps),
+            "no_matching_log_source": [{"path": r.path, "title": r.title, "reason": gap} for r, gap in gaps],
+            "rejected": [{"path": path, "reason": reason} for path, reason in self.errors],
+            "rejected_by_reason": dict(reasons.most_common()),
+        }
 
     def add_text(self, text: str, path: str) -> None:
         try:
@@ -497,12 +527,11 @@ _LEVEL_SEVERITY = {"informational": 1, "low": 3, "medium": 5, "high": 7, "critic
 
 
 def apply_rules(alert: dict[str, Any], ruleset: RuleSet) -> dict[str, Any]:
-    """Return a copy of the alert with ``sigma`` hits and their techniques as hints."""
+    """Return a copy of the alert with ``sigma`` hits."""
     hits = ruleset.evaluate(alert)
     if not hits:
         return {**alert, "sigma": []}
-    hints = [*(alert.get("technique_hints") or []), *(t for rule in hits for t in rule.techniques)]
-    alert = {**alert, "sigma": [rule.summary() for rule in hits], "technique_hints": hints}
+    alert = {**alert, "sigma": [rule.summary() for rule in hits]}
     top = hits[0]
     if alert.get("format") in _TELEMETRY_FORMATS:
         # "Process created" is not what happened here; the rule knows what did.

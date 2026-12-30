@@ -12,9 +12,9 @@ from typing import Any
 
 from . import config
 from .enrichment import summarize_intel
-from .iocs import merge_iocs
+from .iocs import is_private_ip, merge_iocs
 from .logging_setup import get_logger
-from .mitre import technique
+from .mitre import merge_techniques, technique, with_evidence
 from .scoring import score_alert, tier_for
 from .timeutil import parse_timestamp, to_iso
 
@@ -77,11 +77,15 @@ class _Group:
         members = self.members
         lead = dict(max(members, key=lambda a: a.get("severity", 0)))
         times = sorted(t for t in (parse_timestamp(a.get("timestamp")) for a in members) if t)
+        # A login attack exists only from the failure that completes the pattern.
+        needed = config.BRUTE_FORCE_THRESHOLD if is_failed_login(lead) and len(members) > 1 else 1
+        established = times[needed - 1] if len(times) >= needed else None
         users = Counter(a["user"] for a in members if a.get("user"))
         lead.update(
             occurrence_count=len(members),
             first_seen=to_iso(times[0]) if times else None,
             last_seen=to_iso(times[-1]) if times else None,
+            established_at=to_iso(established),
             related_ids=[a["id"] for a in members if a.get("id") is not None][:MAX_RELATED_IDS],
             users=[user for user, _ in users.most_common(50)],
             user_count=len(users),
@@ -89,7 +93,7 @@ class _Group:
         if len(members) > 1:
             if any("iocs" in a for a in members):
                 lead["iocs"] = merge_iocs(*(a.get("iocs") or {} for a in members))
-            lead["mitre"] = list({t["technique_id"]: t for a in members for t in a.get("mitre") or []}.values())
+            lead["mitre"] = merge_techniques(t for a in members for t in a.get("mitre") or [])
             lead["sigma"] = list({hit["id"]: hit for a in members for hit in a.get("sigma") or []}.values())
         lead["fingerprint"] = fingerprint(lead)
         return lead
@@ -161,10 +165,15 @@ def detect_login_attacks(alerts: list[dict[str, Any]]) -> None:
         users = alert.get("user_count", 0)
         spraying = users >= config.SPRAY_USER_THRESHOLD
         entry = technique("T1110.003" if spraying else "T1110")
-        if entry and not any(t["technique_id"].startswith("T1110") for t in alert.get("mitre") or []):
-            alert["mitre"] = [entry, *(alert.get("mitre") or [])]
-        alert["severity"] = max(alert.get("severity", 0), 7)
-        alert["derived"] = f"{count} failed logins" + (f" against {users} accounts" if spraying else "")
+        reason = f"{count} failed logins" + (f" against {users} accounts" if spraying else "")
+        if entry:
+            proven = with_evidence(entry, "login_pattern", reason)
+            alert["mitre"] = merge_techniques([proven, *(alert.get("mitre") or [])])
+        source = alert.get("src_ip")
+        # One account failing from inside is more often an expired password than an attack.
+        internal_single = users <= 1 and source is not None and is_private_ip(source)
+        alert["severity"] = max(alert.get("severity", 0), 8 if spraying else 5 if internal_single else 7)
+        alert["derived"] = reason
 
 
 def triage_alerts(
