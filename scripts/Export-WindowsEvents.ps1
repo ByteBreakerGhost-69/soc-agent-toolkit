@@ -42,9 +42,20 @@ $found = if ($Path) {
 } else {
     $since = (Get-Date).AddHours(-$Hours)
     foreach ($log in $ids.Keys) {
-        # A log that does not exist, or has no such events, is not a problem.
-        Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $ids[$log]; StartTime = $since } `
-            -MaxEvents $MaxEvents -ErrorAction SilentlyContinue
+        # Sysmon and others are often not installed. Asking for a missing log is a
+        # terminating error that -ErrorAction cannot silence.
+        if (-not (Get-WinEvent -ListLog $log -ErrorAction SilentlyContinue)) {
+            Write-Host "Skipping $log (not on this computer)"
+            continue
+        }
+        try {
+            Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $ids[$log]; StartTime = $since } `
+                -MaxEvents $MaxEvents -ErrorAction Stop
+        } catch {
+            if ($_.FullyQualifiedErrorId -notlike "NoMatchingEventsFound*") {
+                Write-Warning "Could not read ${log}: $($_.Exception.Message)"
+            }
+        }
     }
 }
 
