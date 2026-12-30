@@ -1,0 +1,21 @@
+title: LSASS Memory Dump by Command Line
+id: 140b1d9e-1e50-5eae-bd4a-f8e9d43132d0
+status: test
+description: Dumps the memory of LSASS to steal credentials.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    comsvcs:
+        CommandLine|contains|all: ['comsvcs', 'MiniDump']
+    procdump:
+        CommandLine|contains|all: ['procdump', 'lsass']
+    mimikatz:
+        CommandLine|contains: ['sekurlsa::', 'lsadump::', 'privilege::debug', 'Invoke-Mimikatz']
+    condition: 1 of them
+falsepositives:
+    - Support staff collecting a crash dump
+level: critical
+tags:
+    - attack.t1003.001

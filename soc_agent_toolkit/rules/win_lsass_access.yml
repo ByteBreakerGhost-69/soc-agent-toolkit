@@ -1,0 +1,24 @@
+title: Suspicious Access to LSASS
+id: 303b7c7c-a1c3-5583-81f0-2e56f3c805eb
+status: test
+description: A process outside the system folders opens LSASS with rights that allow reading its memory.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_access
+detection:
+    selection:
+        TargetImage|endswith: '\lsass.exe'
+        GrantedAccess: ['0x1010', '0x1038', '0x1410', '0x1438', '0x143a', '0x1fffff']
+    filter_system:
+        SourceImage|startswith:
+            - 'C:\Windows\System32\'
+            - 'C:\Program Files\'
+            - 'C:\Program Files (x86)\'
+            - 'C:\ProgramData\Microsoft\Windows Defender\'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Security products installed in unusual folders
+level: high
+tags:
+    - attack.t1003.001

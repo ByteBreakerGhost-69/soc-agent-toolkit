@@ -1,0 +1,20 @@
+title: System Binary Used to Download a File
+id: 26551e64-5dff-57a7-8ae3-6134bb92bf36
+status: test
+description: Uses certutil or bitsadmin to fetch a file and avoid proxy or antivirus checks.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    certutil:
+        CommandLine|contains: 'certutil'
+        CommandLine|re|i: '[-/](urlcache|verifyctl)'
+    bitsadmin:
+        CommandLine|contains|all: ['bitsadmin', 'transfer', 'http']
+    condition: 1 of them
+falsepositives:
+    - Old deployment scripts
+level: high
+tags:
+    - attack.t1105

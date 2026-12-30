@@ -1,0 +1,19 @@
+title: AWS CloudTrail Logging Stopped
+id: 121a7145-a099-53c3-8d79-455a1470a901
+status: test
+description: Switches off an AWS audit or detection service.
+author: SOC Agent Toolkit
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection:
+        eventName: ['StopLogging', 'DeleteTrail', 'DeleteDetector', 'DeleteFlowLogs', 'StopConfigurationRecorder']
+    failed:
+        errorCode|exists: true
+    condition: selection and not failed
+falsepositives:
+    - Planned change by the cloud team
+level: critical
+tags:
+    - attack.t1685.002

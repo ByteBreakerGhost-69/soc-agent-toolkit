@@ -1,0 +1,19 @@
+title: Scheduled Task Runs a Script Interpreter
+id: d92ecdb4-8f76-516a-b8ad-bfc0211b1a51
+status: test
+description: Creates a scheduled task that starts a script or a file from a writable folder.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    create:
+        CommandLine|contains|all: ['schtasks', 'create']
+    payload:
+        CommandLine|contains: ['powershell', 'mshta', 'wscript', 'cscript', 'rundll32', '\AppData\', '\Users\Public\', '\Windows\Temp\', 'http']
+    condition: create and payload
+falsepositives:
+    - Administration scripts
+level: high
+tags:
+    - attack.t1053.005

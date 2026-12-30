@@ -1,199 +1,149 @@
-"""Analyze command."""
+"""soc-agent analyze: the full pipeline over one or more files."""
 
 from __future__ import annotations
 
-import json
-import sys
 from argparse import Namespace
+from pathlib import Path
+from typing import Any
 
-from rich.console import Console
-from rich.progress import Progress, TextColumn
+from rich import box
+from rich.markup import escape
+from rich.panel import Panel
+from rich.table import Table
 
-from ..logging_setup import configure_logging, get_logger
+from .. import export, pipeline, report
+from ..cases import CaseStore
+from ..scoring import TIERS, at_least
+from .common import (
+    EXIT_FINDINGS,
+    EXIT_OK,
+    TIER_STYLE,
+    InputError,
+    console,
+    err_console,
+    load_ruleset,
+    print_json,
+    read_assets,
+    read_events,
+    safe,
+    write_file,
+)
 
-logger = get_logger(__name__)
-console = Console()
+_REPORT_RENDERERS = {
+    ".html": report.render_html,
+    ".htm": report.render_html,
+    ".md": report.render_markdown,
+    ".markdown": report.render_markdown,
+}
 
-EXIT_OK = 0
-EXIT_INPUT_ERROR = 2
-EXIT_RUNTIME_ERROR = 3
 
-def cmd_analyze(
-    args: Namespace,
-    *,
-    read_input,
-    read_asset_criticality,
-    pipeline_runner,
-    analysis_renderer,
-) -> int:
-    """Run the SOC analysis pipeline."""
-    configure_logging(args.log_level or "WARNING")
-
-    try:
-        raw_input = read_input(args.input)
-    except FileNotFoundError:
-        print(
-            f"Error: input file not found: {args.input}",
-            file=sys.stderr,
+def analyze(args: Namespace, use_ai: bool = True) -> dict[str, Any]:
+    """Run the pipeline with the options shared by analyze, investigate and watch."""
+    parsed = read_events(args.input)
+    assets = read_assets(args.assets)
+    rules = load_ruleset(args)
+    with err_console.status("Starting") as status:
+        return pipeline.run_pipeline(
+            parsed,
+            assets,
+            rules=rules,
+            use_stix_mitre=args.stix_mitre,
+            offline=args.offline,
+            use_ai=use_ai,
+            progress_callback=lambda message: status.update(message),
         )
-        return EXIT_INPUT_ERROR
-    except PermissionError:
-        print(
-            f"Error: permission denied reading: {args.input}",
-            file=sys.stderr,
-        )
-        return EXIT_INPUT_ERROR
-    except IsADirectoryError:
-        print(
-            f"Error: expected a file but got a directory: {args.input}",
-            file=sys.stderr,
-        )
-        return EXIT_INPUT_ERROR
-    except UnicodeDecodeError:
-        print(
-            f"Error: could not decode {args.input} as UTF-8 text.",
-            file=sys.stderr,
-        )
-        return EXIT_INPUT_ERROR
 
-    if not raw_input.strip():
-        print(
-            f"Error: {args.input} is empty — nothing to triage.",
-            file=sys.stderr,
-        )
-        return EXIT_INPUT_ERROR
 
-    asset_criticality = None
+def _parse_exports(values: list[str] | None) -> list[tuple[str, str]]:
+    exports = []
+    for value in values or []:
+        kind, _, path = value.partition("=")
+        if kind not in export.EXPORTERS or not path:
+            raise InputError(f"--export expects FORMAT=FILE with FORMAT one of {', '.join(export.EXPORTERS)}")
+        exports.append((kind, path))
+    return exports
 
-    if args.assets:
-        try:
-            asset_criticality = read_asset_criticality(args.assets)
-        except FileNotFoundError:
-            print(
-                f"Error: assets file not found: {args.assets}",
-                file=sys.stderr,
-            )
-            return EXIT_INPUT_ERROR
-        except json.JSONDecodeError as exc:
-            print(
-                f"Error: {args.assets} is not valid JSON ({exc})",
-                file=sys.stderr,
-            )
-            return EXIT_INPUT_ERROR
-        except ValueError as exc:
-            print(
-                f"Error: {exc}",
-                file=sys.stderr,
-            )
-            return EXIT_INPUT_ERROR
 
-    # Run the actual SOC pipeline.
-    try:
-        with Progress(
-            TextColumn("{task.description}"),
-            transient=False,
-            console=Console(stderr=True),
-        ) as progress:
+def cmd_analyze(args: Namespace) -> int:
+    # Check the output options first: a typo must not cost a whole analysis.
+    exports = _parse_exports(args.export)
+    for path in args.report or []:
+        if Path(path).suffix.lower() not in _REPORT_RENDERERS:
+            raise InputError("--report expects a file name ending in .html or .md")
 
-            current_task: int | None = None
+    result = analyze(args, use_ai=not args.no_ai)
 
-            def update_progress(message: str) -> None:
-                nonlocal current_task
+    for path in args.report or []:
+        write_file(path, _REPORT_RENDERERS[Path(path).suffix.lower()](result))
+        err_console.print(f"Report written to {safe(path)}")
+    for kind, path in exports:
+        write_file(path, export.EXPORTERS[kind](result))
+        err_console.print(f"{kind} export written to {safe(path)}")
+    if args.save:
+        with CaseStore() as store:
+            for case in store.save_result(result, min_tier=args.save_min_tier):
+                err_console.print(f"Case #{case['id']} {case['action']}: {safe(case['title'])}")
 
-                # Complete the previous stage.
-                if current_task is not None:
-                    previous_description = progress.tasks[
-                        current_task
-                    ].description
-
-                    previous_description = (
-                        previous_description
-                        .replace("[cyan]⠋[/cyan] ", "")
-                        .replace("[green]✓[/green] ", "")
-                    )
-
-                    progress.update(
-                        current_task,
-                        description=(
-                            f"[green]✓[/green] "
-                            f"{previous_description}"
-                        ),
-                        completed=1,
-                    )
-
-                # Start the new stage.
-                current_task = progress.add_task(
-                    f"[cyan]⠋[/cyan] {message}",
-                    total=1,
-                    completed=0,
-                )
-
-            result = pipeline_runner(
-                raw_input,
-                asset_criticality=asset_criticality,
-                progress_callback=update_progress,
-            )
-
-            # Complete the final stage.
-            if current_task is not None:
-                final_description = progress.tasks[
-                    current_task
-                ].description
-
-                final_description = (
-                    final_description
-                    .replace("[cyan]⠋[/cyan] ", "")
-                    .replace("[green]✓[/green] ", "")
-                )
-
-                progress.update(
-                    current_task,
-                    description=(
-                        f"[green]✓[/green] "
-                        f"{final_description}"
-                    ),
-                    completed=1,
-                )
-
-    except Exception:
-        logger.exception("Pipeline failed")
-
-        print(
-            "Error: the triage pipeline failed unexpectedly.",
-            file=sys.stderr,
-        )
-        return EXIT_RUNTIME_ERROR
-
-    # JSON mode stays machine-readable.
     if args.json:
-        print(
-            json.dumps(
-                result,
-                ensure_ascii=False,
-                indent=2,
-                default=str,
+        print_json(result)
+    else:
+        render_result(result, min_tier=args.min_tier, limit=args.limit)
+    if args.fail_on and any(at_least(i["priority_tier"], args.fail_on) for i in result["incidents"]):
+        return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def render_result(result: dict[str, Any], min_tier: str = "P3", limit: int = 15) -> None:
+    stats = result["stats"]
+    tiers = "   ".join(
+        f"[{TIER_STYLE[t] if stats['incident_tiers'][t] else 'dim'}]{t} {stats['incident_tiers'][t]}[/]" for t in TIERS
+    )
+    console.print(
+        f"\n[bold]{stats['events']}[/bold] events, [bold]{stats['alerts']}[/bold] alerts, "
+        f"[bold]{stats['incidents']}[/bold] incidents     {tiers}\n"
+    )
+    if stats["skipped"]:
+        console.print(f"[yellow]{stats['skipped']} input line(s) skipped[/yellow], first: {safe(result['skipped'][0])}\n")
+
+    visible = [i for i in result["incidents"] if at_least(i["priority_tier"], min_tier)]
+    if visible:
+        table = Table(box=box.SIMPLE_HEAD, expand=True, pad_edge=False)
+        table.add_column("Tier", width=4)
+        table.add_column("Score", justify="right", width=5)
+        table.add_column("Incident", ratio=3)
+        table.add_column("ATT&CK", ratio=2)
+        table.add_column("Events", justify="right", width=6)
+        for incident in visible[:limit]:
+            style = TIER_STYLE[incident["priority_tier"]]
+            techniques = incident["techniques"]
+            names = "\n".join(f"{t['technique_id']} {t['technique']}" for t in techniques[:3])
+            if len(techniques) > 3:
+                names += f"\n+{len(techniques) - 3} more"
+            table.add_row(
+                f"[{style}]{incident['priority_tier']}[/]",
+                str(incident["priority_score"]),
+                f"{safe(incident['title'])}\n[dim]{incident['id']}[/dim]",
+                safe(names) or "[dim]none[/dim]",
+                str(incident["event_count"]),
             )
-        )
-        return EXIT_OK
+        console.print(table)
+        _render_top(visible[0], result)
+    hidden = len(result["incidents"]) - min(len(visible), limit)
+    if hidden:
+        console.print(f"[dim]{hidden} more incident(s): use --min-tier P4, --limit or --json to see them[/dim]\n")
 
-    return analysis_renderer(result)
+    source = "written by Claude" if result["summary_source"] == "claude" else "generated offline"
+    console.print(Panel(safe(result["summary"]), title=f"Summary ({source})", title_align="left", box=box.ROUNDED))
 
 
-def make_cmd_analyze(
-    *,
-    read_input,
-    read_asset_criticality,
-    pipeline_runner,
-    analysis_renderer,
-):
-    """Create the parser-compatible analyze command handler."""
-    def _cmd(args: Namespace) -> int:
-        return cmd_analyze(
-            args,
-            read_input=read_input,
-            read_asset_criticality=read_asset_criticality,
-            pipeline_runner=pipeline_runner,
-            analysis_renderer=analysis_renderer,
-        )
-
-    return _cmd
+def _render_top(incident: dict[str, Any], result: dict[str, Any]) -> None:
+    alerts = {a["id"]: a for a in result["alerts"]}
+    lead = max((alerts[i] for i in incident["alert_ids"]), key=lambda a: a["priority_score"])
+    lines = [f"[bold]{safe(incident['title'])}[/bold]", ""]
+    lines += [f"[red]Attack chain:[/red] {escape(c['name'])}" for c in incident["attack_chains"]]
+    lines.append("Why it scores " + str(incident["priority_score"]) + ":")
+    for item in lead["score_breakdown"] + incident["score_breakdown"][1:]:
+        lines.append(f"  {item['points']:+4d}  {safe(item['reason'])}")
+    lines += ["", "Do next:"]
+    lines += [f"  {n}. {escape(a)}" for n, a in enumerate(incident["recommended_actions"][:4], 1)]
+    console.print(Panel("\n".join(lines), title="Most urgent", title_align="left", box=box.ROUNDED))

@@ -1,0 +1,25 @@
+title: Directory Replication by a User Account
+id: cd6e8e9b-b6fe-5d91-8ec9-3565f44a897d
+status: test
+description: A user account asks a domain controller to replicate password data (DCSync).
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4662
+        Properties|contains:
+            - '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'
+            - '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'
+            - '89e95b76-444d-4c62-991a-0facbeda640c'
+    filter_machine:
+        SubjectUserName|endswith: '$'
+    filter_sync:
+        SubjectUserName|startswith: 'MSOL_'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Directory synchronization accounts with a custom name
+level: critical
+tags:
+    - attack.t1003.006

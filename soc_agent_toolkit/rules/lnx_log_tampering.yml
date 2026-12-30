@@ -1,0 +1,18 @@
+title: Linux Log Tampering
+id: d66d40fd-fbca-5f6a-a1e2-c573431fe5dd
+status: test
+description: Deletes or empties logs or the shell history.
+author: SOC Agent Toolkit
+logsource:
+    product: linux
+detection:
+    remove:
+        CommandLine|re|i: '(rm|shred|truncate|unlink)\s.*(/var/log/|\.bash_history)'
+    overwrite:
+        CommandLine|contains: ['cat /dev/null > /var/log', '> /var/log/', 'history -c', 'unset HISTFILE']
+    condition: 1 of them
+falsepositives:
+    - Manual cleanup of a full disk
+level: high
+tags:
+    - attack.t1070.002

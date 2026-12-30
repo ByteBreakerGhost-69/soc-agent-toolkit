@@ -1,0 +1,18 @@
+title: Rclone Copies Data to Cloud Storage
+id: 2ecc2704-fdfa-5bf7-9d1a-1e80d3d7ae68
+status: test
+description: Rclone is the favourite tool of ransomware groups to steal data before encryption.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        CommandLine|contains: 'rclone'
+        CommandLine|contains|windash: [' copy ', ' sync ', ' move ', '--config']
+    condition: selection
+falsepositives:
+    - Backups made with rclone
+level: high
+tags:
+    - attack.t1567.002

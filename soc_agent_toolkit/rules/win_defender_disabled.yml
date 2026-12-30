@@ -1,0 +1,23 @@
+title: Microsoft Defender Disabled
+id: 7ee65df9-059e-5edb-b8f2-21c5ace01b04
+status: test
+description: Turns off Defender or excludes a folder from scanning.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    command:
+        CommandLine|contains: ['DisableRealtimeMonitoring', 'DisableIOAVProtection', 'DisableBehaviorMonitoring', 'Uninstall-WindowsFeature -Name Windows-Defender']
+    exclusion:
+        CommandLine|contains|all: ['Add-MpPreference', 'ExclusionPath']
+    service:
+        CommandLine|re|i: '\bsc(\.exe)?\s+(stop|delete|config)\s+(windefend|sense|wdnissvc)'
+    event:
+        EventID: [5001, 5010, 5012]
+        Channel|contains: 'Windows Defender'
+    condition: 1 of them
+falsepositives:
+    - Planned change by an administrator
+level: high
+tags:
+    - attack.t1685

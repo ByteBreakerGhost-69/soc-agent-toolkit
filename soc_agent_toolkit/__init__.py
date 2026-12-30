@@ -1,19 +1,20 @@
-"""
-soc_agent_toolkit
-==================
+"""SOC Agent Toolkit: turn raw security logs into prioritized incidents.
 
-A modular Python toolkit of callable functions ("tools") for a SOC Analyst
-AI Agent. Each module exposes plain Python functions that can be:
+    from soc_agent_toolkit import run_pipeline
 
-  1. Called directly from Python / a CLI (see cli.py), or
-  2. Exposed as Claude tool-use functions (see schemas.py + agent.py)
-
-Pipeline covered (end-to-end):
-    raw alerts/logs -> parse -> dedup & prioritize (triage)
-                     -> enrich IOCs (reputation + MITRE ATT&CK)
-                     -> AI-generated incident summary
+    result = run_pipeline(open("alerts.json").read(), offline=True)
+    for incident in result["incidents"]:
+        print(incident["priority_tier"], incident["title"])
 """
 
-from . import parser, triage, enrichment, mitre, summarizer, schemas
+from importlib.metadata import PackageNotFoundError, version
 
-__all__ = ["parser", "triage", "enrichment", "mitre", "summarizer", "schemas"]
+try:
+    __version__ = version("soc-agent-toolkit")
+except PackageNotFoundError:
+    __version__ = "unknown"
+
+from .parser import parse_events
+from .pipeline import run_pipeline
+
+__all__ = ["__version__", "parse_events", "run_pipeline"]

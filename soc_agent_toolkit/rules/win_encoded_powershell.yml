@@ -1,0 +1,21 @@
+title: Encoded PowerShell Command
+id: b4f15531-0ad9-5ee7-91f9-8af4cecf2033
+status: test
+description: PowerShell runs a Base64-encoded command to hide what it does.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    image:
+        - Image|endswith: ['\powershell.exe', '\pwsh.exe']
+        - CommandLine|contains: ['powershell', 'pwsh']
+    flag:
+        CommandLine|re|i: '\s-e(n|nc|nco|ncod|ncode|ncoded|ncodedc\w*)?\s+[A-Za-z0-9+/=]{20,}'
+    condition: image and flag
+falsepositives:
+    - Management tools that pass scripts encoded
+level: high
+tags:
+    - attack.t1059.001
+    - attack.t1027.010

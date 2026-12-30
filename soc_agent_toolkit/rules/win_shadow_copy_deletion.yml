@@ -1,0 +1,25 @@
+title: Shadow Copy Deletion
+id: 0811dc3b-58ef-5b0b-aabf-299ac3d32a2c
+status: test
+description: Deletes backups or disables recovery, which ransomware does right before encrypting.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    vssadmin:
+        CommandLine|contains|all: ['vssadmin', 'delete', 'shadows']
+    wmic:
+        CommandLine|contains|all: ['shadowcopy', 'delete']
+    wbadmin:
+        CommandLine|contains|all: ['wbadmin', 'delete']
+        CommandLine|contains: ['catalog', 'systemstatebackup']
+    bcdedit:
+        CommandLine|contains|all: ['bcdedit', 'recoveryenabled']
+        CommandLine|endswith: 'no'
+    condition: 1 of them
+falsepositives:
+    - Backup software that manages its own shadow copies
+level: critical
+tags:
+    - attack.t1490
