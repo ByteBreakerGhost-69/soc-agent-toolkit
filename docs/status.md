@@ -25,6 +25,7 @@
 | STIX 2.1 | Tested | Valid according to the `stix2` library; no import into a platform was tried |
 | ATT&CK Navigator | Simulated | Not opened in the Navigator |
 | Linux | Tested | Python 3.10 to 3.14 |
-| macOS, Windows | Tested | In CI on every change; the look in their terminals was not checked |
+| Windows | Tested | In CI on every change; the look in its terminals was not checked |
+| macOS | Partial | Set up in CI; check the latest run |
 | Dashboard | Planned | After the accuracy of the core is measured on real data |
 | Sigma aggregations and correlations | Planned | |
