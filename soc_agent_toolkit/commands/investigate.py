@@ -1,52 +1,50 @@
-"""soc-agent investigate: ask Claude about an analysis."""
+"""soc-agent investigate: ask a language model about an analysis."""
 
 from __future__ import annotations
 
 from argparse import Namespace
 from typing import Any
 
-from ..agent import AgentError, Investigator
-from ..summarizer import ai_available
-from .analyze import analyze, render_result
-from .common import EXIT_OK, EXIT_RUNTIME_ERROR, InputError, console, err_console, safe
+from .. import ai
+from ..agent import Investigator
+from .analyze import analyze
+from .common import EXIT_OK, EXIT_RUNTIME_ERROR, InputError, err_console
+from .ui import action, analysis, answer, error, hook
 
 
-def _show_tool(name: str, arguments: dict[str, Any]) -> None:
-    detail = ", ".join(str(v) for v in arguments.values())
-    err_console.print(f"[dim]· {name.replace('_', ' ')} {safe(detail)}[/dim]")
+def show_tool(name: str, arguments: dict[str, Any]) -> None:
+    """Show what the model looks at, as in ``⏺ Get alert(6024b85d4948)``."""
+    action(name.replace("_", " ").capitalize(), ", ".join(str(v) for v in arguments.values()))
+
+
+def ask(investigator: Investigator, question: str) -> int:
+    try:
+        with err_console.status("Thinking"):
+            reply = investigator.ask(question, on_tool=show_tool)
+    except ai.AIError as exc:
+        action("Ask")
+        error(exc)
+        return EXIT_RUNTIME_ERROR
+    answer(reply)
+    return EXIT_OK
 
 
 def cmd_investigate(args: Namespace) -> int:
-    if not ai_available():
-        raise InputError(
-            "investigate needs a Claude API key in ANTHROPIC_API_KEY. 'soc-agent analyze' works without one."
-        )
+    reason = ai.problem()
+    if reason:
+        raise InputError(f"{reason} 'soc-agent analyze' works without AI.")
+    chosen = ai.selection()
+    if args.offline and not (chosen and chosen.is_local):
+        raise InputError("--offline works only with a model on this computer, such as Ollama.")
+    action("Analyze", ", ".join(args.input))
     result = analyze(args, use_ai=False)
-    investigator = Investigator(result, allow_lookups=not args.offline)
+    if not args.question:
+        from ..tui import Shell
 
-    if args.question:
-        try:
-            answer = investigator.ask(args.question, on_tool=_show_tool)
-        except AgentError as exc:
-            err_console.print(f"[red]Error:[/red] {safe(exc)}")
-            return EXIT_RUNTIME_ERROR
-        console.print(safe(answer))
-        return EXIT_OK
-
-    render_result(result, limit=8)
-    console.print("\nAsk about these incidents. An empty line or 'exit' ends the session.")
-    while True:
-        try:
-            question = console.input("\n[bold cyan]question[/bold cyan] > ").strip()
-        except (EOFError, KeyboardInterrupt):
-            break
-        if question.lower() in ("", "exit", "quit"):
-            break
-        try:
-            console.print("\n" + safe(investigator.ask(question, on_tool=_show_tool)))
-        except AgentError as exc:
-            err_console.print(f"[red]Error:[/red] {safe(exc)}")
-        except KeyboardInterrupt:
-            err_console.print("[yellow]Stopped.[/yellow]")
-            break
-    return EXIT_OK
+        analysis(result, limit=8)
+        shell = Shell()
+        shell.load(result, offline=args.offline)
+        return shell.run()
+    stats = result["stats"]
+    hook(f"{stats['events']} events, {stats['incidents']} incidents")
+    return ask(Investigator(result, allow_lookups=not args.offline), args.question)

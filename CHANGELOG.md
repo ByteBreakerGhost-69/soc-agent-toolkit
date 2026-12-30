@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- **More AI providers:** OpenAI, Google Gemini, Groq, OpenRouter, DeepSeek, local models through Ollama and any other
+  OpenAI-compatible server, next to Claude.
+- **`setup`, `keys` and `model`:** choose a provider and enter API keys from the command line, without environment
+  variables. The model list comes live from the provider.
+- **A new interactive shell:** type a file name to analyze it, ask questions in plain language, and use `/commands` with
+  completion and history. It has a mascot.
+- `scripts/Export-WindowsEvents.ps1` exports Windows events with all their fields.
+
+### Changed
+
+- `analyze` shows a timeline of the attack, and its output has a new design.
+- `summary_source` in the JSON output names the provider, such as `openai`, or `offline`.
+- `status --json` has `ai` instead of `model`.
+- In the interactive shell, commands start with a slash.
+
+### Fixed
+
+- The Windows export command in the README lost command lines, accounts and addresses, so most rules could not match.
+  Files that were exported that way are now read correctly when the event text is in English.
+
 ## 0.2.0
 
 A rewrite of the analysis core. Command names and the JSON output changed, see "Upgrading" below.

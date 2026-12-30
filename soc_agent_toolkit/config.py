@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from . import settings
+
 
 def _env_int(name: str, default: int) -> int:
     try:
@@ -30,8 +32,10 @@ def _cache_dir() -> Path:
     return Path(base) / "soc-agent-toolkit"
 
 
-# --- Claude ----------------------------------------------------------------
-ANTHROPIC_MODEL = os.environ.get("SOC_TOOLKIT_MODEL", "claude-sonnet-4-6")
+# --- AI ----------------------------------------------------------------------
+# Used when neither SOC_TOOLKIT_MODEL nor the saved settings name a model.
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-4-6"
+AI_TIMEOUT_SECONDS = _env_int("SOC_AI_TIMEOUT", 300)
 AGENT_MAX_TURNS = _env_int("SOC_AGENT_MAX_TURNS", 12)
 
 # --- Threat-intelligence verdicts (0-100 malice score) -----------------------
@@ -96,22 +100,17 @@ MITRE_CACHE_TTL_SECONDS = _env_int("SOC_MITRE_CACHE_TTL", 7 * 24 * 3600)
 # --- Cases and notifications ---------------------------------------------------
 CASES_DB_PATH = os.environ.get("SOC_CASES_DB", str(_data_dir() / "cases.db"))
 
-API_KEY_VARS = {
-    "virustotal": "VIRUSTOTAL_API_KEY",
-    "abuseipdb": "ABUSEIPDB_API_KEY",
-    "otx": "OTX_API_KEY",
-    "claude": "ANTHROPIC_API_KEY",
-}
+THREAT_INTEL = ("virustotal", "abuseipdb", "otx")
 
 
 def configured_integrations() -> dict[str, bool]:
-    """Which integrations have an API key, read at call time."""
-    return {name: bool(os.environ.get(var)) for name, var in API_KEY_VARS.items()}
+    """Which services have an API key, read at call time."""
+    return {name: bool(settings.api_key(name)) for name in settings.KEY_VARS}
 
 
 def as_dict() -> dict[str, object]:
     """All tunables as lower-case JSON-friendly keys, without credentials."""
-    hidden = {"REDIS_URL", "API_KEY_VARS"}
+    hidden = {"REDIS_URL"}
     return {
         name.lower(): list(value) if isinstance(value, tuple) else value
         for name, value in sorted(globals().items())

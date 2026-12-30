@@ -142,7 +142,7 @@ class TestCli:
         path = tmp_path / "x"
         path.write_bytes(content)
         code, out, err = run(capsys, "analyze", str(path))
-        assert (code, out) == (2, "") and message in " ".join(err.split())
+        assert code == 2 and "events" not in out and message in " ".join(err.split())
 
     def test_bad_options_are_explained(self, capsys, tmp_path):
         for argv, message in (
@@ -152,7 +152,7 @@ class TestCli:
             (["analyze", SIMPLE, "--export", "pdf=x"], "FORMAT=FILE"),
             (["analyze", SIMPLE, "--rules", "/nope"], "Rules not found"),
             (["analyze", SIMPLE, "--assets", SIMPLE], "JSON object"),
-            (["investigate", SIMPLE], "ANTHROPIC_API_KEY"),
+            (["investigate", SIMPLE], "soc-agent setup"),
             (["enrich", "ip", "banana"], "Not an IP"),
             (["watch", SIMPLE, "--webhook", "http://x.com/a"], "https"),
         ):
@@ -200,7 +200,7 @@ class TestCli:
     def test_interactive_shell(self, capsys, monkeypatch):
         from soc_agent_toolkit import tui
 
-        lines = iter(["help", "", "version", "bogus", 'mitre "unclosed', "mitre 'brute force'", "exit"])
+        lines = iter(["help", "", "/doctor", "bogus", '/mitre "unclosed', "/mitre 'brute force'", "exit"])
         monkeypatch.setattr(tui.console, "input", lambda prompt: next(lines))
         code, out, _ = run(capsys)
         assert code == 0 and "T1110" in out and "Goodbye" in out

@@ -2,19 +2,26 @@
 
 Every setting is an environment variable. `soc-agent config` shows the values in effect.
 
+The AI provider, its model and API keys can also be saved with `soc-agent setup`, `keys` and `model`. They are stored in
+`~/.config/soc-agent-toolkit/config.json` (`SOC_CONFIG_FILE` changes the place). Environment variables take precedence.
+
 ## Credentials
 
 | Variable | Purpose |
 | --- | --- |
 | `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY`, `OTX_API_KEY` | Reputation lookups |
-| `ANTHROPIC_API_KEY` | AI summary and `investigate` |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` | AI providers |
+| `SOC_AI_API_KEY` | Key of the provider `custom` |
 | `SOC_WEBHOOK_URL` | Default for `watch --webhook`. Treat it like a password. |
 
-## Claude
+## AI
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SOC_TOOLKIT_MODEL` | `claude-sonnet-4-6` | Model for summaries and investigation |
+| `SOC_AI_PROVIDER` | saved choice | `claude`, `openai`, `gemini`, `groq`, `openrouter`, `deepseek`, `ollama` or `custom` |
+| `SOC_TOOLKIT_MODEL` | saved choice; `claude-sonnet-4-6` for Claude | Model name |
+| `SOC_AI_BASE_URL` | per provider | Address of an OpenAI-compatible server, ending in `/v1` |
+| `SOC_AI_TIMEOUT` | 300 | Seconds to wait for an answer (not used for Claude) |
 | `SOC_AGENT_MAX_TURNS` | 12 | Most steps `investigate` takes for one answer |
 
 ## Priority score
@@ -63,4 +70,4 @@ Every setting is an environment variable. `soc-agent config` shows the values in
 | `SOC_MITRE_STIX_URL`, `SOC_MITRE_CACHE_PATH`, `SOC_MITRE_CACHE_TTL` | MITRE's repository, `~/.cache/soc-agent-toolkit/mitre.json`, 604800 | Dataset for `--stix-mitre` |
 | `SOC_TOOLKIT_LOG_LEVEL` | `WARNING` | Same as `--log-level` |
 
-`XDG_DATA_HOME` and `XDG_CACHE_HOME` are respected.
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` are respected.

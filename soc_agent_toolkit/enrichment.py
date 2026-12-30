@@ -14,7 +14,6 @@ domain names are answered locally.
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -23,7 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import config
+from . import config, settings
 from .cache import get_cache
 from .iocs import detect_hash_type, extract_iocs, is_internal_domain, is_ip, is_private_ip
 from .logging_setup import get_logger
@@ -47,7 +46,7 @@ class _Request:
 
 
 def _key(name: str) -> str | None:
-    return os.environ.get(config.API_KEY_VARS[name])
+    return settings.api_key(name)
 
 
 # --- Providers: request and response mapping ---------------------------------------------

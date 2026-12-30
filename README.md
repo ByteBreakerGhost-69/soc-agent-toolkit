@@ -10,7 +10,10 @@
 Give it Windows events, Sysmon, syslog, firewall, IDS, EDR or cloud logs. It runs Sigma rules, maps MITRE ATT&CK,
 removes duplicates, checks indicators, links related alerts into incidents and tells you what to do first.
 
-It works fully offline. API keys for threat intelligence and Claude are optional.
+It works fully offline. Threat intelligence and AI are optional, and the AI can be Claude, OpenAI, Gemini, Groq,
+OpenRouter, DeepSeek, any OpenAI-compatible server, or a local model through Ollama.
+
+![The interactive shell](docs/screenshot.png)
 
 > **Defensive use only.** The toolkit reads and advises. It never blocks, isolates or changes anything. Use it on
 > systems and data you are authorized to investigate.
@@ -29,23 +32,12 @@ curl -O https://raw.githubusercontent.com/ByteBreakerGhost-69/soc-agent-toolkit/
 soc-agent analyze ransomware_intrusion.ndjson --offline --report incident.html
 ```
 
-The example holds 15 events from three different products. The result is one P1 incident that tells the whole story:
+The example holds 15 events from three different products. The result is one P1 incident that tells the whole story.
 
-```text
-15 events, 10 alerts, 3 incidents     P1 1   P2 0   P3 1   P4 1
+Or start the interactive shell, type a file name and ask questions:
 
-Attack chain: Security controls or backups disabled before encryption
-Attack chain: Login brute force followed by a successful login
-Attack chain: Stolen credentials used for lateral movement
-Why it scores 100:
-   +45  severity 9/10
-   +20  T1490 Inhibit System Recovery
-   +15  critical rule: Shadow Copy Deletion
-   +12  7 ATT&CK tactics in one incident
-    +8  Security controls or backups disabled before encryption
-
-Do next:
-  1. Treat as imminent ransomware: isolate the host and protect the backup infrastructure
+```bash
+soc-agent
 ```
 
 ## What you can do
@@ -53,13 +45,15 @@ Do next:
 | Command | Purpose |
 | --- | --- |
 | `soc-agent analyze FILE...` | Analyze one or more files, `.gz` included; `-` reads stdin |
-| `soc-agent investigate FILE` | Ask Claude questions about the incidents |
+| `soc-agent investigate FILE` | Ask an AI model about the incidents |
 | `soc-agent watch FILE` | Follow a growing log and notify Slack, Discord, Teams or any webhook |
 | `soc-agent cases list` / `show` / `update` | Track incidents across runs |
 | `soc-agent rules list` / `test` / `check` | Work with Sigma rules |
 | `soc-agent enrich INDICATOR` | Check an IP, domain or file hash |
 | `soc-agent mitre "TEXT"` | Map text or a technique ID to ATT&CK |
 | `soc-agent status` / `config` / `doctor` | Inspect the installation |
+| `soc-agent setup` | Choose an AI provider and enter API keys |
+| `soc-agent keys` / `model` | Manage keys and the AI model, also from scripts |
 | `soc-agent` | Interactive shell |
 
 Add `-h` to any command for its options.
@@ -118,15 +112,52 @@ soc-agent cases update 1 --status closed --verdict false_positive --note "Author
 Seeing the same activity again updates the open case. After it was closed, a new case opens that shows the earlier
 verdict. Cases live in a local SQLite file that only you can read.
 
-### AI investigation
+## AI
+
+```bash
+soc-agent setup
+```
+
+The wizard asks for a provider and a key, lists the models that the provider offers right now and tests the choice.
+
+| Provider | Key variable | Log data goes to |
+| --- | --- | --- |
+| Claude | `ANTHROPIC_API_KEY` | Anthropic |
+| OpenAI | `OPENAI_API_KEY` | OpenAI |
+| Google Gemini | `GEMINI_API_KEY` | Google |
+| Groq | `GROQ_API_KEY` | Groq |
+| OpenRouter | `OPENROUTER_API_KEY` | OpenRouter and the provider behind the model |
+| DeepSeek | `DEEPSEEK_API_KEY` | DeepSeek |
+| Ollama | none | Stays on your computer |
+| Other OpenAI-compatible API | `SOC_AI_API_KEY` | The address you enter |
+
+Without the wizard, for example in a script:
+
+```bash
+echo "$MY_KEY" | soc-agent keys set openai
+```
+
+```bash
+soc-agent model openai MODEL_NAME
+```
+
+Then ask:
 
 ```bash
 soc-agent investigate alerts.json -q "Which host was compromised first, and how?"
 ```
 
-Needs `ANTHROPIC_API_KEY` and uses your API quota. Claude reads the analysis through read-only tools and cites alert
-IDs. **It sends alert content, including raw events you ask about, to the Claude API.** With a key set, `analyze` also
-lets Claude write the summary; `--no-ai` or `--offline` turns that off.
+- **AI features send alert content, including raw log lines, to the provider you chose.** Use Ollama when logs must not
+  leave your computer. `--offline` then still works with `investigate`.
+- Once a provider is chosen, `analyze` also lets it write the summary. `--no-ai` or `--offline` turns that off.
+- An API key alone never activates a provider, with one exception: `ANTHROPIC_API_KEY` activates Claude.
+- The model needs tool calling for `investigate`. It works through read-only tools and can check only indicators that
+  occur in your data. Its answers can be wrong, so verify them against the alert IDs it cites.
+- Ollama uses a small context window by default and silently drops what does not fit. Raise it, for example with
+  `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`.
+
+Keys are saved in `~/.config/soc-agent-toolkit/config.json`, unencrypted but readable only by you. Environment
+variables take precedence, and nothing is saved unless you ask for it.
 
 ## Supported input
 
@@ -138,10 +169,22 @@ The format is detected automatically, and one file may mix several line formats.
 | Dedicated mapping | Windows Event Log, Sysmon, Elastic ECS and Winlogbeat, Wazuh, Suricata EVE, AWS CloudTrail, GuardDuty |
 | Anything else in JSON | Read through a list of common field names |
 
-Binary `.evtx` files must be exported first:
+### Getting your own logs
+
+**Windows**, in PowerShell as administrator:
 
 ```powershell
-Get-WinEvent -Path Security.evtx | Select-Object * | ConvertTo-Json -Depth 5 > events.json
+powershell -ExecutionPolicy Bypass -File scripts\Export-WindowsEvents.ps1 -Hours 24 -Output events.ndjson
+```
+
+The script is in this repository: [Export-WindowsEvents.ps1](scripts/Export-WindowsEvents.ps1). It only reads the logs
+and also accepts `-Path file.evtx`. Turn on the audit policy "Process Creation" with command lines, or install Sysmon.
+Without them, most of the Windows rules have nothing to look at.
+
+**Linux:**
+
+```bash
+sudo journalctl --since "24 hours ago" -o short-iso > linux.log
 ```
 
 Input that cannot be parsed is counted and reported, never dropped silently.
@@ -193,7 +236,6 @@ Supported are field and keyword selections, wildcards, full condition logic and 
 | VirusTotal | `VIRUSTOTAL_API_KEY` | IPs, domains, hashes |
 | AbuseIPDB | `ABUSEIPDB_API_KEY` | IPs |
 | AlienVault OTX | `OTX_API_KEY` | IPs, domains |
-| Claude | `ANTHROPIC_API_KEY` | Summary and investigation |
 
 - Private addresses and internal domain names are never sent. Add your own internal domains to `SOC_INTERNAL_DOMAINS`.
 - `--offline` guarantees that nothing leaves the machine.
@@ -238,9 +280,10 @@ pytest -q && ruff check . && mypy
 | `enrichment.py`, `cache.py` | Reputation lookups |
 | `correlate.py`, `playbook.py` | Incidents, attack chains, recommended actions |
 | `pipeline.py` | Puts the steps together |
-| `agent.py`, `summarizer.py` | Claude integration |
+| `ai.py`, `agent.py`, `summarizer.py` | AI providers, investigation and summary |
+| `settings.py` | Saved choices and API keys |
 | `report.py`, `export.py`, `cases.py`, `notify.py`, `watch.py` | Output and operations |
-| `cli.py`, `commands/`, `tui.py` | Command line |
+| `cli.py`, `commands/`, `tui.py`, `mascot.py` | Command line and interactive shell |
 
 To update the ATT&CK catalog, download the official dataset and run
 `python scripts/build_attack_catalog.py enterprise-attack.json`.

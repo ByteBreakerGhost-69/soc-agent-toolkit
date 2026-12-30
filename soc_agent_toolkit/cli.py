@@ -6,7 +6,8 @@ import argparse
 import os
 import sys
 
-from . import __version__
+from . import __version__, settings
+from .ai import PROVIDERS, AIError
 from .cases import STATUSES, VERDICTS
 from .commands.analyze import cmd_analyze
 from .commands.cases import cmd_cases
@@ -14,6 +15,7 @@ from .commands.common import EXIT_INPUT_ERROR, EXIT_OK, EXIT_RUNTIME_ERROR, Inpu
 from .commands.investigate import cmd_investigate
 from .commands.lookup import cmd_enrich, cmd_mitre
 from .commands.rules import cmd_rules
+from .commands.setup import cmd_keys, cmd_model, cmd_setup
 from .commands.system import cmd_config, cmd_doctor, cmd_status, cmd_version
 from .commands.watch import cmd_watch
 from .logging_setup import configure_logging, get_logger
@@ -63,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("input", nargs="+", help="file(s) to analyze, plain or .gz; '-' reads stdin")
     _add_analysis_options(analyze)
     analyze.add_argument("--stix-mitre", action="store_true", help="also match names from the full ATT&CK dataset (50 MB download)")
-    analyze.add_argument("--no-ai", action="store_true", help="write the summary without Claude")
+    analyze.add_argument("--no-ai", action="store_true", help="write the summary without AI")
     analyze.add_argument("--json", action="store_true", help="print the complete result as JSON")
     analyze.add_argument("--report", action="append", metavar="FILE", help="write a report; .html or .md (repeatable)")
     analyze.add_argument("--export", action="append", metavar="FORMAT=FILE", help="stix, navigator or csv (repeatable)")
@@ -74,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--fail-on", choices=TIERS, help="exit with code 1 when an incident reaches this tier")
     analyze.set_defaults(func=cmd_analyze)
 
-    investigate = commands.add_parser("investigate", help="ask Claude about the incidents in a file")
+    investigate = commands.add_parser("investigate", help="ask an AI model about the incidents in a file")
     investigate.add_argument("input", nargs="+", help="file(s) to analyze; '-' reads stdin (needs -q)")
     investigate.add_argument("-q", "--question", help="ask one question and exit")
     _add_analysis_options(investigate)
@@ -131,6 +133,22 @@ def build_parser() -> argparse.ArgumentParser:
     enrich.add_argument("indicator", help="defanged values such as evil[.]com are fine")
     enrich.set_defaults(func=cmd_enrich)
 
+    commands.add_parser("setup", help="choose an AI provider and enter API keys").set_defaults(func=cmd_setup)
+
+    keys = commands.add_parser("keys", help="save or remove API keys")
+    key_commands = keys.add_subparsers(dest="keys_command", required=True, metavar="ACTION")
+    key_commands.add_parser("list", help="show which keys are set").add_argument("--json", action="store_true")
+    for name, text in (("set", "enter a key without showing it"), ("remove", "delete a saved key")):
+        key_commands.add_parser(name, help=text).add_argument("service", choices=tuple(settings.KEY_VARS))
+    keys.set_defaults(func=cmd_keys)
+
+    model = commands.add_parser("model", help="show or change the AI provider and model")
+    model.add_argument("provider", nargs="?", choices=tuple(PROVIDERS))
+    model.add_argument("model", nargs="?", help="leave out to choose from a list")
+    model.add_argument("--base-url", metavar="URL", help="address of an OpenAI-compatible server, for example https://host/v1")
+    model.add_argument("--json", action="store_true")
+    model.set_defaults(func=cmd_model)
+
     for name, func, text in (
         ("status", cmd_status, "show version and integrations"),
         ("config", cmd_config, "show all settings"),
@@ -149,7 +167,7 @@ def run(args: argparse.Namespace) -> int:
     """Run a parsed command and turn errors into messages and exit codes."""
     try:
         return args.func(args)
-    except InputError as exc:
+    except (InputError, AIError) as exc:
         err_console.print(f"[red]Error:[/red] {safe(exc)}")
         return EXIT_INPUT_ERROR
     except BrokenPipeError:  # soc-agent ... | head
@@ -166,6 +184,9 @@ def run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    for stream in (sys.stdout, sys.stderr):  # old Windows code pages cannot print every character
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     if not argv:
         from .tui import run_interactive
 

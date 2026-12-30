@@ -9,7 +9,8 @@ from argparse import Namespace
 from .. import notify
 from ..cases import CaseStore
 from ..watch import Watcher, follow
-from .common import EXIT_OK, TIER_STYLE, InputError, console, err_console, load_ruleset, read_assets, safe
+from .common import EXIT_OK, InputError, err_console, load_ruleset, read_assets, safe
+from .ui import incident_line
 
 
 def cmd_watch(args: Namespace) -> int:
@@ -36,12 +37,7 @@ def cmd_watch(args: Namespace) -> int:
             if args.json:
                 print(json.dumps(incident, ensure_ascii=False), flush=True)
             else:
-                style = TIER_STYLE[incident["priority_tier"]]
-                console.print(
-                    f"[dim]{incident['last_seen'] or ''}[/dim] [{style}]{incident['priority_tier']} "
-                    f"{incident['priority_score']}[/] {safe(incident['title'])} [dim]{incident['id']}[/dim]"
-                )
-                console.print(f"  [dim]next:[/dim] {safe(incident['recommended_actions'][0])}")
+                incident_line(incident)
             if store:
                 store.save_incident(incident)
             if webhook and not notify.send(webhook, incident):

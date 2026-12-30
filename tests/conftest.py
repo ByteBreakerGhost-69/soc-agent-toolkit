@@ -2,14 +2,16 @@ import httpx
 import pytest
 import requests
 
-from soc_agent_toolkit import cache, config, enrichment
+from soc_agent_toolkit import cache, config, enrichment, settings
 
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     """No API keys, no real network, no files outside tmp_path."""
-    for variable in (*config.API_KEY_VARS.values(), "SOC_WEBHOOK_URL"):
+    for variable in (*settings.KEY_VARS.values(), "SOC_WEBHOOK_URL", "SOC_AI_PROVIDER", "SOC_AI_BASE_URL",
+                     "SOC_TOOLKIT_MODEL"):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("SOC_CONFIG_FILE", str(tmp_path / "settings" / "config.json"))
     monkeypatch.setattr(config, "CASES_DB_PATH", str(tmp_path / "cases.db"))
     monkeypatch.setattr(config, "ENRICHMENT_CACHE_PATH", str(tmp_path / "enrichment.db"))
     monkeypatch.setattr(config, "MITRE_CACHE_PATH", str(tmp_path / "mitre.json"))
@@ -35,7 +37,7 @@ def providers(monkeypatch):
             return handler(request)
 
         for name in keys:
-            monkeypatch.setenv(config.API_KEY_VARS[name], f"{name}-secret")
+            monkeypatch.setenv(settings.KEY_VARS[name], f"{name}-secret")
         monkeypatch.setattr(
             enrichment, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handle))
         )
