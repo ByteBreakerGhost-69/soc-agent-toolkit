@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import re
 import sys
 import zlib
@@ -60,6 +61,8 @@ def _decode(data: bytes, name: str) -> str:
 
 
 def read_text(path: str) -> str:
+    if path != "-" and os.path.isdir(path):  # Windows would report "permission denied"
+        raise InputError(f"Expected a file but got a directory: {path}")
     try:
         data = sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()
     except FileNotFoundError as exc:

@@ -298,7 +298,6 @@ for incident in result["incidents"]:
 - Correlation is based on shared hosts, accounts and indicators within 4 hours. Slow attacks may be split up or missed.
 - Not yet proven in production. See the [feature status](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/status.md) before you depend on it.
 - Everything is held in memory. As a guide, 50,000 events took about 30 seconds and 500 MB in a test.
-- On Windows, `watch` keeps the log file open, which can stop other programs from renaming it.
 
 ## Development
 

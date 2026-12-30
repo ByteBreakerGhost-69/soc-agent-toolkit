@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import os
 import re
 
 import pytest
@@ -114,7 +115,8 @@ class TestCases:
     def test_file_is_private(self, tmp_path):
         path = tmp_path / "deep" / "cases.db"
         cases.CaseStore(str(path)).close()
-        assert path.stat().st_mode & 0o077 == 0
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o077 == 0
 
 
 class TestNotify:

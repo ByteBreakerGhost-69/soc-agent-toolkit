@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
@@ -176,7 +177,8 @@ class TestSelection:
 class TestSettings:
     def test_file_is_private_and_environment_wins(self, monkeypatch):
         settings.set_key("virustotal", "saved-key-1234567890")
-        assert settings.path().stat().st_mode & 0o077 == 0
+        if os.name != "nt":  # Windows files inherit the permissions of the profile folder
+            assert settings.path().stat().st_mode & 0o077 == 0
         assert (settings.api_key("virustotal"), settings.key_source("virustotal")) == ("saved-key-1234567890", "saved")
         monkeypatch.setenv("VIRUSTOTAL_API_KEY", "env")
         assert (settings.api_key("virustotal"), settings.key_source("virustotal")) == ("env", "environment")

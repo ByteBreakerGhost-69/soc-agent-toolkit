@@ -42,6 +42,8 @@ This is the first release on PyPI since 0.1.2. It includes everything listed und
 
 ### Fixed
 
+- On Windows, `watch` no longer stops other programs from rotating the log file, and reading a folder names the problem.
+
 - **Security: `investigate --offline` sent questions and incident data to the Claude API**, although the documentation
   promised that nothing leaves the machine. This was on the main branch, never in a release.
 - `--offline --stix-mitre` downloaded the ATT&CK dataset.
