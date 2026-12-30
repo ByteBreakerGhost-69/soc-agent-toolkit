@@ -1,0 +1,26 @@
+name: Wrong result
+description: A log is read badly, something is missed, or a false alarm
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Remove real names, addresses and secrets before pasting anything.**"
+  - type: input
+    id: version
+    attributes:
+      label: Version (soc-agent --version) and operating system
+    validations:
+      required: true
+  - type: textarea
+    id: event
+    attributes:
+      label: Sample event (anonymized)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you get, and what did you expect?
+    validations:
+      required: true

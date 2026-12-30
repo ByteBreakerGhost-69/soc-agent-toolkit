@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.3.0
+## 0.3.0 - 2026-12-30
+
+This is the first release on PyPI since 0.1.2. It includes everything listed under 0.2.0, which was never published.
+**Coming from 0.1.x, read "Upgrading from 0.1" below.**
 
 ### Added
 

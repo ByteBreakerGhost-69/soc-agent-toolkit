@@ -5,7 +5,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/soc-agent-toolkit.svg)](https://pypi.org/project/soc-agent-toolkit/)
 [![Python](https://img.shields.io/pypi/pyversions/soc-agent-toolkit.svg)](https://pypi.org/project/soc-agent-toolkit/)
 [![CI](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/LICENSE)
 
 Give it Windows events, Sysmon, syslog, firewall, IDS, EDR or cloud logs. It runs Sigma rules, maps MITRE ATT&CK,
 removes duplicates, checks indicators, links related alerts into incidents and tells you what to do first. Every
@@ -14,7 +14,7 @@ conclusion comes with its evidence, its confidence and the assumptions behind it
 It works fully offline. Threat intelligence and AI are optional, and the AI can be Claude, OpenAI, Gemini, Groq,
 OpenRouter, DeepSeek, any OpenAI-compatible server, or a local model through Ollama.
 
-![The interactive shell](docs/screenshot.png)
+![The interactive shell](https://raw.githubusercontent.com/ByteBreakerGhost-69/soc-agent-toolkit/main/docs/screenshot.png)
 
 > **Defensive use only.** The toolkit reads and advises. It never blocks, isolates or changes anything. Use it on
 > systems and data you are authorized to investigate.
@@ -22,7 +22,16 @@ OpenRouter, DeepSeek, any OpenAI-compatible server, or a local model through Oll
 ## Try it
 
 ```bash
-pip install soc-agent-toolkit
+pipx install soc-agent-toolkit
+```
+
+`pipx` keeps the tool apart from your other Python packages; `pip install soc-agent-toolkit` works too. Python 3.10 or
+newer is required. Upgrading from 0.1? Read the [changelog](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/CHANGELOG.md) first: commands and output changed.
+
+On Windows, download the export script with:
+
+```powershell
+iwr https://raw.githubusercontent.com/ByteBreakerGhost-69/soc-agent-toolkit/main/scripts/Export-WindowsEvents.ps1 -OutFile Export-WindowsEvents.ps1
 ```
 
 ```bash
@@ -184,10 +193,10 @@ The format is detected automatically, and one file may mix several line formats.
 **Windows**, in PowerShell as administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\Export-WindowsEvents.ps1 -Hours 24 -Output events.ndjson
+powershell -ExecutionPolicy Bypass -File Export-WindowsEvents.ps1 -Hours 24 -Output events.ndjson
 ```
 
-The script is in this repository: [Export-WindowsEvents.ps1](scripts/Export-WindowsEvents.ps1). It only reads the logs
+The script is in this repository: [Export-WindowsEvents.ps1](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/scripts/Export-WindowsEvents.ps1). It only reads the logs
 and also accepts `-Path file.evtx`. Turn on the audit policy "Process Creation" with command lines, or install Sysmon.
 Without them, most of the Windows rules have nothing to look at.
 
@@ -222,7 +231,7 @@ your environment.** Measure with your own labeled cases before you rely on the t
 soc-agent evaluate ./my-labeled-cases
 ```
 
-[docs/evaluation.md](docs/evaluation.md) has the format, the known misses and what the numbers mean.
+[docs/evaluation.md](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/evaluation.md) has the format, the known misses and what the numbers mean.
 
 Give important assets more weight with a JSON file of IPs, hosts or accounts:
 
@@ -247,7 +256,7 @@ soc-agent rules check ./my-rules
 ```
 
 `rules check` reports which rules work, which will never see a matching event, and which are rejected and why. Rules
-with aggregations, `timeframe` or correlations are rejected. Details: [docs/sigma.md](docs/sigma.md).
+with aggregations, `timeframe` or correlations are rejected. Details: [docs/sigma.md](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/sigma.md).
 
 ## Threat intelligence and privacy
 
@@ -267,11 +276,11 @@ with aggregations, `timeframe` or correlations are rejected. Details: [docs/sigm
 
 ## Documentation
 
-- [Feature status](docs/status.md): what is implemented, how it was tested and what is missing
-- [Architecture](docs/architecture.md): data flow, correlation and attack chains
-- [Security and privacy](docs/security-and-privacy.md): what is stored and sent, and the threat model
-- [Evaluation](docs/evaluation.md), [Sigma](docs/sigma.md), [JSON output](docs/output.md),
-  [Configuration](docs/configuration.md)
+- [Feature status](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/status.md): what is implemented, how it was tested and what is missing
+- [Architecture](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/architecture.md): data flow, correlation and attack chains
+- [Security and privacy](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/security-and-privacy.md): what is stored and sent, and the threat model
+- [Evaluation](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/evaluation.md), [Sigma](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/sigma.md), [JSON output](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/output.md),
+  [Configuration](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/configuration.md)
 
 ## Use from Python
 
@@ -287,7 +296,7 @@ for incident in result["incidents"]:
 
 - Detection is as good as the logs and rules. No finding does not mean no intrusion.
 - Correlation is based on shared hosts, accounts and indicators within 4 hours. Slow attacks may be split up or missed.
-- Not yet proven in production. See the [feature status](docs/status.md) before you depend on it.
+- Not yet proven in production. See the [feature status](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/docs/status.md) before you depend on it.
 - Everything is held in memory. As a guide, 50,000 events took about 30 seconds and 500 MB in a test.
 - On Windows, `watch` keeps the log file open, which can stop other programs from renaming it.
 
@@ -320,13 +329,17 @@ pytest -q && ruff check . && mypy
 To update the ATT&CK catalog, download the official dataset and run
 `python scripts/build_attack_catalog.py enterprise-attack.json`.
 
+## Contributing
+
+Bug reports, log samples that are read wrongly and new rules are welcome: see [CONTRIBUTING.md](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/CONTRIBUTING.md).
+
 ## Security
 
 Please report vulnerabilities privately through GitHub's security advisories, not in a public issue.
 
 ## License
 
-[MIT](LICENSE). The technique catalog is © The MITRE Corporation, reproduced and distributed with the permission of
+[MIT](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/LICENSE). The technique catalog is © The MITRE Corporation, reproduced and distributed with the permission of
 The MITRE Corporation.
 
 ## Author

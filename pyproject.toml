@@ -32,7 +32,9 @@ keywords = [
 
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: Console",
     "Intended Audience :: Information Technology",
+    "Intended Audience :: System Administrators",
     "Topic :: Security",
     "Topic :: System :: Monitoring",
     "Programming Language :: Python :: 3",
@@ -62,6 +64,7 @@ dev = ["pytest>=8.0", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "types-requests
 Homepage = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit"
 Repository = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit"
 Issues = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/issues"
+Documentation = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/tree/main/docs"
 Changelog = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/CHANGELOG.md"
 
 [project.scripts]
