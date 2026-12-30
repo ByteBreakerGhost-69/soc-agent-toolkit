@@ -1,9 +1,11 @@
 name: Publish to PyPI
 
-# Creating a GitHub release with the tag vX.Y.Z publishes that version.
+# Publishes the version in pyproject.toml: create a GitHub release with the tag
+# vX.Y.Z, or use "Run workflow" on main.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,6 +13,7 @@ permissions:
 jobs:
   build:
     name: Check and build
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

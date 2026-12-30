@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.3.0
+## 0.3.0 - 2026-12-30
+
+This is the first release on PyPI since 0.1.2. It includes everything listed under 0.2.0, which was never published.
+**Coming from 0.1.x, read "Upgrading from 0.1" below.**
 
 ### Added
 
@@ -38,6 +41,8 @@
 - `--offline` refuses to send to a webhook on another machine.
 
 ### Fixed
+
+- On Windows, `watch` no longer stops other programs from rotating the log file, and reading a folder names the problem.
 
 - **Security: `investigate --offline` sent questions and incident data to the Claude API**, although the documentation
   promised that nothing leaves the machine. This was on the main branch, never in a release.

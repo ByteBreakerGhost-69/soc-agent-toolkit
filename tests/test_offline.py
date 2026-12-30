@@ -17,7 +17,14 @@ def connections(monkeypatch):
     """Every attempt to resolve a name or connect, whichever library makes it."""
     seen = []
 
+    real_connect = socket.socket.connect
+    for proxy in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        monkeypatch.delenv(proxy, raising=False)  # a local proxy must not hide behind the exception below
+
     def connect(self, address, *args):
+        # asyncio on Windows connects a socket to itself to wake its event loop.
+        if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):
+            return real_connect(self, address, *args)
         seen.append(address)
         raise OSError("blocked by test")
 

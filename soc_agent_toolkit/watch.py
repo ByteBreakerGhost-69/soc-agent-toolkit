@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -22,12 +23,25 @@ MAX_BUFFERED_ALERTS = 20_000
 _READ_SIZE = 4 * 1024 * 1024
 
 
+def _open_log(path: str) -> BinaryIO:
+    """Open for reading without stopping others from renaming or deleting the file."""
+    if sys.platform != "win32":
+        return open(path, "rb")
+    # Windows locks an open file against rotation unless FILE_SHARE_DELETE is asked for.
+    import _winapi
+    import msvcrt
+
+    share_all = 0x1 | 0x2 | 0x4  # read, write, delete
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, share_all, 0, _winapi.OPEN_EXISTING, 0, 0)
+    return open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb")
+
+
 class FileFollower:
     """Read complete new lines from a file, surviving truncation and rotation."""
 
     def __init__(self, path: str, from_start: bool = False, position: dict[str, int] | None = None) -> None:
         self.path = path
-        self._file: BinaryIO | None = open(path, "rb")  # noqa: SIM115 - stays open between polls
+        self._file: BinaryIO | None = _open_log(path)  # stays open between polls
         self._partial = b""
         status = os.fstat(self._file.fileno())
         if position:
@@ -71,7 +85,7 @@ class FileFollower:
             if (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino):
                 return b""
             self._file.close()
-        self._file = open(self.path, "rb")  # noqa: SIM115
+        self._file = _open_log(self.path)
         leftover, self._partial = self._partial, b""
         return (leftover + b"\n" if leftover else b"") + self._read()
 

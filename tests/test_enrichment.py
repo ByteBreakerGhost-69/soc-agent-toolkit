@@ -129,8 +129,9 @@ def test_batch_looks_up_each_indicator_once(providers):
     assert set(intel["malicious"]) == {"8.8.8.8", "evil.com", "a" * 64}
 
 
-def test_memory_backend_when_disk_is_unusable(monkeypatch):
-    monkeypatch.setattr(cache.config, "ENRICHMENT_CACHE_PATH", "/proc/nope/cache.db")
+def test_memory_backend_when_disk_is_unusable(monkeypatch, tmp_path):
+    (tmp_path / "file").write_text("")  # a folder cannot be created below a file
+    monkeypatch.setattr(cache.config, "ENRICHMENT_CACHE_PATH", str(tmp_path / "file" / "cache.db"))
     assert isinstance(cache.get_cache(), cache.InMemoryTTLCache)
 
 
