@@ -1,1 +1,1 @@
-"""CLI command implementations."""
+"""Implementation of the CLI commands."""

@@ -1,0 +1,18 @@
+title: AMSI Bypass in PowerShell
+id: f3a9456b-5f41-5eb3-9027-371b20c0b7a8
+status: test
+description: Tries to switch off script scanning before running a payload.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    command:
+        CommandLine|contains: ['AmsiUtils', 'amsiInitFailed', 'AmsiScanBuffer']
+    script:
+        ScriptBlockText|contains: ['AmsiUtils', 'amsiInitFailed', 'AmsiScanBuffer']
+    condition: 1 of them
+falsepositives:
+    - Security testing
+level: critical
+tags:
+    - attack.t1685

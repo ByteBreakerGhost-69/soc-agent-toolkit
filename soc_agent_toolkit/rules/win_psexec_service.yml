@@ -1,0 +1,18 @@
+title: PsExec Service Installed
+id: 0367e7fc-7add-59eb-aac4-c0da958f46b4
+status: test
+description: A remote execution tool installed its service on this host.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    service:
+        EventID: [7045, 4697]
+        ServiceName|contains: ['PSEXESVC', 'csexec', 'paexec', 'remcom']
+    condition: service
+falsepositives:
+    - Administrators who use PsExec
+level: high
+tags:
+    - attack.t1021.002
+    - attack.t1569.002

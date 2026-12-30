@@ -1,0 +1,19 @@
+title: Account Added to a Privileged Group
+id: 7f38de04-4c90-5f00-8a22-2e3ad316dcef
+status: test
+description: An account became a member of a privileged group.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    service: security
+detection:
+    event:
+        EventID: [4728, 4732, 4756]
+    group:
+        TargetUserName|contains: ['Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators', 'Account Operators', 'Backup Operators']
+    condition: event and group
+falsepositives:
+    - Approved access change
+level: high
+tags:
+    - attack.t1098

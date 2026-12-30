@@ -7,3 +7,7 @@ __pycache__/
 build/
 dist/
 result.json
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

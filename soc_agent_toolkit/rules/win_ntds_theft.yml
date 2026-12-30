@@ -1,0 +1,19 @@
+title: Active Directory Database Copied
+id: 3f33d0aa-e221-5489-96af-88afdecf82f2
+status: test
+description: Copies the database that holds every domain password hash.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    ntdsutil:
+        CommandLine|contains|all: ['ntds', 'ifm']
+    copy:
+        CommandLine|contains: 'ntds.dit'
+    condition: 1 of them
+falsepositives:
+    - Installation of a domain controller from media
+level: critical
+tags:
+    - attack.t1003.003

@@ -1,0 +1,22 @@
+title: Kerberos Service Ticket with RC4
+id: 96d7f5b4-902d-52ae-ae1a-fb5b922460fb
+status: test
+description: Requests a service ticket with weak encryption, which can be cracked offline.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID: 4769
+        TicketEncryptionType: ['0x17', '0x18']
+    filter_machine:
+        ServiceName|endswith: '$'
+    filter_krbtgt:
+        ServiceName: 'krbtgt'
+    condition: selection and not 1 of filter_*
+falsepositives:
+    - Old services that only support RC4
+level: medium
+tags:
+    - attack.t1558.003

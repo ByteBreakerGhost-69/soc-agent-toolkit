@@ -1,0 +1,18 @@
+title: SSH Authorized Keys Modified
+id: 2e404055-539b-5875-9c9b-f259d3769e7d
+status: test
+description: Adds a key that lets somebody log in without a password.
+author: SOC Agent Toolkit
+logsource:
+    product: linux
+detection:
+    file:
+        CommandLine|contains: 'authorized_keys'
+    write:
+        CommandLine|contains: ['>>', 'tee ', 'echo ', 'cp ', 'mv ']
+    condition: file and write
+falsepositives:
+    - Provisioning of servers
+level: medium
+tags:
+    - attack.t1098.004

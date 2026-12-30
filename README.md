@@ -1,477 +1,259 @@
 # SOC Agent Toolkit
 
-**AI-assisted SOC alert triage and incident analysis toolkit for the command line.**
+**Turn raw security logs into a short list of prioritized, explained incidents, from the command line.**
 
 [![PyPI version](https://img.shields.io/pypi/v/soc-agent-toolkit.svg)](https://pypi.org/project/soc-agent-toolkit/)
 [![Python](https://img.shields.io/pypi/pyversions/soc-agent-toolkit.svg)](https://pypi.org/project/soc-agent-toolkit/)
-[![PyPI downloads](https://img.shields.io/pypi/dm/soc-agent-toolkit.svg)](https://pypi.org/project/soc-agent-toolkit/)
-[![Publish to PyPI](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/publish.yml/badge.svg)](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/publish.yml)
+[![CI](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-SOC Agent Toolkit is a modular Python CLI for terminal-based security operations. It parses and normalizes alerts, maps events to MITRE ATT&CK techniques, enriches indicators of compromise (IOCs), deduplicates related alerts, prioritizes incidents, and produces analyst-ready summaries.
+Give it Windows events, Sysmon, syslog, firewall, IDS, EDR or cloud logs. It runs Sigma rules, maps MITRE ATT&CK,
+removes duplicates, checks indicators, links related alerts into incidents and tells you what to do first.
 
-Designed for **Linux, WSL, macOS, Windows PowerShell, and Windows CMD**.
+It works fully offline. API keys for threat intelligence and Claude are optional.
 
-> **Defensive security only.** Use this project only with systems, logs, domains, IPs, and files you are authorized to investigate.
+> **Defensive use only.** The toolkit reads and advises. It never blocks, isolates or changes anything. Use it on
+> systems and data you are authorized to investigate.
 
-## What it does
+## Try it
+
+```bash
+pip install soc-agent-toolkit
+```
+
+```bash
+curl -O https://raw.githubusercontent.com/ByteBreakerGhost-69/soc-agent-toolkit/main/examples/ransomware_intrusion.ndjson
+```
+
+```bash
+soc-agent analyze ransomware_intrusion.ndjson --offline --report incident.html
+```
+
+The example holds 15 events from three different products. The result is one P1 incident that tells the whole story:
 
 ```text
-                    Security Alerts
-                           │
-                           ▼
-                 ┌──────────────────┐
-                 │      Parser      │
-                 │ JSON / CEF /     │
-                 │      Syslog      │
-                 └────────┬─────────┘
-                          │
-                          ▼
-                 ┌──────────────────┐
-                 │   MITRE ATT&CK   │
-                 │      Mapping     │
-                 └────────┬─────────┘
-                          │
-                          ▼
-                 ┌──────────────────┐
-                 │  IOC Enrichment  │
-                 │ IP / Domain /    │
-                 │      Hash        │
-                 └────────┬─────────┘
-                          │
-                          ▼
-                 ┌──────────────────┐
-                 │ Deduplication +  │
-                 │ Priority Scoring │
-                 └────────┬─────────┘
-                          │
-                          ▼
-                 ┌──────────────────┐
-                 │ Incident Summary │
-                 │ AI / Deterministic│
-                 └──────────────────┘
+15 events, 10 alerts, 3 incidents     P1 1   P2 0   P3 1   P4 1
+
+Attack chain: Security controls or backups disabled before encryption
+Attack chain: Login brute force followed by a successful login
+Attack chain: Stolen credentials used for lateral movement
+Why it scores 100:
+   +45  severity 9/10
+   +20  T1490 Inhibit System Recovery
+   +15  critical rule: Shadow Copy Deletion
+   +12  7 ATT&CK tactics in one incident
+    +8  Security controls or backups disabled before encryption
+
+Do next:
+  1. Treat as imminent ransomware: isolate the host and protect the backup infrastructure
 ```
 
-## Features
+## What you can do
 
-- **Multi-format parsing** — JSON, CEF, and syslog
-- **MITRE ATT&CK mapping** — heuristic technique matching with optional STIX-based matching
-- **IOC enrichment** — IP, domain, and file-hash reputation through configured threat-intelligence providers
-- **Smart deduplication** — fuzzy signature matching with a configurable time window
-- **Priority scoring** — 0–100 score with P1–P4 priority tiers
-- **Asset criticality weighting** — increases priority for important assets
-- **AI incident summaries** — Claude-powered summaries with a deterministic offline fallback
-- **Interactive terminal UI** — Rich-based interface with status, commands, and progress
-- **Live pipeline progress** — parsing, mapping, enrichment, triage, and summarization stages
-- **Machine-readable JSON** — useful for scripts and automation
-- **CLI-first design** — built for terminal workflows
-- **Defensive-only behavior** — no automatic blocking, isolation, or production changes
+| Command | Purpose |
+| --- | --- |
+| `soc-agent analyze FILE...` | Analyze one or more files, `.gz` included; `-` reads stdin |
+| `soc-agent investigate FILE` | Ask Claude questions about the incidents |
+| `soc-agent watch FILE` | Follow a growing log and notify Slack, Discord, Teams or any webhook |
+| `soc-agent cases list` / `show` / `update` | Track incidents across runs |
+| `soc-agent rules list` / `test` / `check` | Work with Sigma rules |
+| `soc-agent enrich INDICATOR` | Check an IP, domain or file hash |
+| `soc-agent mitre "TEXT"` | Map text or a technique ID to ATT&CK |
+| `soc-agent status` / `config` / `doctor` | Inspect the installation |
+| `soc-agent` | Interactive shell |
 
-## Installation
+Add `-h` to any command for its options.
 
-### From PyPI
+### Reports and exports
 
 ```bash
-python -m pip install soc-agent-toolkit
+soc-agent analyze auth.log edr.ndjson.gz \
+  --report incident.html --report incident.md \
+  --export stix=incident.stix.json --export navigator=layer.json --export csv=alerts.csv
 ```
 
-Then verify the installation:
+- **HTML and Markdown** reports with timeline, techniques, indicators and actions. Indicators are defanged.
+- **STIX 2.1** for MISP, OpenCTI and others. Only indicators with a malicious or suspicious verdict are included.
+- **ATT&CK Navigator** layer colored by priority.
+- **CSV** with one row per alert.
+
+### Automation
+
+`--json` prints the complete result and nothing else. `--fail-on` sets the exit code.
 
 ```bash
-soc-agent version
+soc-agent analyze alerts.json --json --fail-on P1 > result.json
 ```
 
-Launch the interactive terminal UI:
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | An incident reached the `--fail-on` tier, or `rules check` found unusable rules |
+| 2 | Bad input or options |
+| 3 | Unexpected error |
+
+### Live monitoring
 
 ```bash
-soc-agent
+export SOC_WEBHOOK_URL="https://hooks.slack.com/services/..."
 ```
-
-### From source
 
 ```bash
-git clone https://github.com/ByteBreakerGhost-69/soc-agent-toolkit.git
-cd soc-agent-toolkit
-python -m venv .venv
+soc-agent watch /var/log/auth.log --min-tier P2 --save
 ```
 
-Linux / WSL / macOS:
+An incident is reported once, and again only when its tier rises or a new attack chain appears. Rotated and truncated
+files are followed. The file must have one event per line.
+
+### Cases
 
 ```bash
-source .venv/bin/activate
+soc-agent analyze alerts.json --save
 ```
 
-Windows PowerShell:
+```bash
+soc-agent cases update 1 --status closed --verdict false_positive --note "Authorized scan"
+```
+
+Seeing the same activity again updates the open case. After it was closed, a new case opens that shows the earlier
+verdict. Cases live in a local SQLite file that only you can read.
+
+### AI investigation
+
+```bash
+soc-agent investigate alerts.json -q "Which host was compromised first, and how?"
+```
+
+Needs `ANTHROPIC_API_KEY` and uses your API quota. Claude reads the analysis through read-only tools and cites alert
+IDs. **It sends alert content, including raw events you ask about, to the Claude API.** With a key set, `analyze` also
+lets Claude write the summary; `--no-ai` or `--offline` turns that off.
+
+## Supported input
+
+The format is detected automatically, and one file may mix several line formats.
+
+| Kind | Formats |
+| --- | --- |
+| Containers | JSON, NDJSON, CSV with a header, CEF, LEEF, syslog (RFC 3164 and 5424), gzip, UTF-16 |
+| Dedicated mapping | Windows Event Log, Sysmon, Elastic ECS and Winlogbeat, Wazuh, Suricata EVE, AWS CloudTrail, GuardDuty |
+| Anything else in JSON | Read through a list of common field names |
+
+Binary `.evtx` files must be exported first:
 
 ```powershell
-.venv\Scripts\Activate.ps1
+Get-WinEvent -Path Security.evtx | Select-Object * | ConvertTo-Json -Depth 5 > events.json
 ```
 
-Windows CMD:
+Input that cannot be parsed is counted and reported, never dropped silently.
 
-```cmd
-.venv\Scripts\activate
-```
+## How priorities work
 
-Install in editable mode:
+| Factor | Points | Based on |
+| --- | --- | --- |
+| Severity | 0-50 | What the sensor or the matching rule says |
+| Technique | 0-20 | Usual impact of the ATT&CK technique |
+| Threat intel | 0-20 | Verdicts of the reputation providers |
+| Sigma | 0-15 | Level of the best matching rule |
+| Repetition | 0-10 | Logarithmic, so volume alone never makes a P1 |
+| Asset | 0-25 | Your own weights, see below |
 
-```bash
-python -m pip install --upgrade pip
-python -m pip install -e .
-```
+**P1** starts at 75, **P2** at 50, **P3** at 25. An alert with severity 9 or 10 and a high-impact technique such as
+ransomware or credential dumping is always P1, even without any API key. Incidents add points for several tactics and
+for recognized attack chains. Every point is listed in `score_breakdown`.
 
-## Quick Start
-
-Analyze the included example alerts:
-
-```bash
-soc-agent analyze alerts.json
-```
-
-Return machine-readable JSON:
-
-```bash
-soc-agent analyze alerts.json --json
-```
-
-Analyze from stdin:
-
-```bash
-cat alerts.json | soc-agent analyze -
-```
-
-Map text to MITRE ATT&CK:
-
-```bash
-soc-agent mitre "SSH brute force login attempt"
-```
-
-Check an IP reputation:
-
-```bash
-soc-agent enrich-ip 8.8.8.8
-```
-
-Check a domain reputation:
-
-```bash
-soc-agent enrich-domain example.com
-```
-
-Check a file hash reputation:
-
-```bash
-soc-agent enrich-hash 44d88612fea8a8f36de82e1278abb02f
-```
-
-Show all CLI options:
-
-```bash
-soc-agent --help
-```
-
-## Example Usage
-
-The repository includes [`alerts.json`](alerts.json) so you can try the full pipeline immediately after installation.
-
-Example input:
+Give important assets more weight with a JSON file of IPs, hosts or accounts:
 
 ```json
-[
-  {
-    "timestamp": "2025-01-01T10:00:00Z",
-    "src_ip": "10.0.0.12",
-    "dest_ip": "192.168.1.20",
-    "signature": "Suspicious PowerShell Execution",
-    "severity": 8,
-    "message": "Encoded PowerShell command executed on endpoint"
-  },
-  {
-    "timestamp": "2025-01-01T10:10:00Z",
-    "src_ip": "203.0.113.5",
-    "dest_ip": "10.0.0.12",
-    "signature": "SSH Brute Force Login Attempt",
-    "severity": 9,
-    "message": "Multiple failed SSH login attempts for admin account"
-  }
-]
-```
-
-Run:
-
-```bash
-soc-agent analyze alerts.json
-```
-
-The resulting workflow is:
-
-```text
-Raw alerts
-   ↓
-Normalized events
-   ↓
-MITRE ATT&CK techniques
-   ↓
-IOC reputation evidence
-   ↓
-Deduplicated alerts
-   ↓
-Priority score + P1–P4
-   ↓
-Incident summary
-```
-
-For automation:
-
-```bash
-soc-agent analyze alerts.json --json > result.json
-```
-
-## Interactive TUI
-
-Running `soc-agent` without arguments opens the interactive terminal interface.
-
-Available commands include:
-
-```text
-analyze <file>              Analyze security alerts
-mitre "<text>"              Map text to MITRE ATT&CK
-enrich-ip <ip>              Check IP reputation
-enrich-domain <domain>      Check domain reputation
-enrich-hash <hash>          Check file hash reputation
-version                     Show version
-help                        Show commands
-exit                        Exit
-```
-
-The interface shows toolkit status and pipeline progress during analysis.
-
-## Alert Analysis Pipeline
-
-For an alert analysis request, the toolkit processes events through:
-
-```text
-Parse
-  ↓
-MITRE ATT&CK mapping
-  ↓
-IOC enrichment
-  ↓
-Deduplication
-  ↓
-Priority scoring
-  ↓
-Incident summary
-```
-
-Asset criticality can also be supplied to influence the final priority score:
-
-```json
-{
-  "10.0.0.12": 15,
-  "10.0.0.20": 10
-}
+{"DC01": 25, "10.0.0.12": 15, "backup_svc": 10}
 ```
 
 ```bash
 soc-agent analyze alerts.json --assets assets.json
 ```
 
-## JSON Automation
+## Sigma rules
 
-The `--json` mode is designed for shell pipelines and automation:
-
-```bash
-soc-agent analyze alerts.json --json > result.json
-```
-
-Because progress output is kept separate from the structured result, the JSON output can be consumed by other tools without mixing progress messages into the payload.
-
-## MITRE ATT&CK Mapping
+30 rules are included. Add your own files or folders with `--rules`:
 
 ```bash
-soc-agent mitre "SSH brute force login attempt"
+soc-agent analyze events.ndjson --rules ./my-rules
 ```
-
-Example result:
-
-```text
-MITRE ATT&CK Matches
-====================
-T1110 — Brute Force
-Tactic: Credential Access
-```
-
-## IOC Enrichment
-
-Supported indicator types:
-
-| Indicator | Command |
-| --- | --- |
-| IP address | `soc-agent enrich-ip <ip>` |
-| Domain | `soc-agent enrich-domain <domain>` |
-| File hash | `soc-agent enrich-hash <hash>` |
-
-Supported hash inputs include **MD5, SHA-1, and SHA-256**.
-
-When a reputation provider is unavailable, the toolkit reports `unknown` rather than inventing reputation data.
-
-## Threat Intelligence Providers
-
-The toolkit can use the following external services when configured:
-
-- AbuseIPDB
-- VirusTotal
-- AlienVault OTX
-- Anthropic Claude for AI-generated incident summaries
-
-Environment variables:
-
-```text
-ABUSEIPDB_API_KEY
-VIRUSTOTAL_API_KEY
-OTX_API_KEY
-ANTHROPIC_API_KEY
-```
-
-Linux / WSL / macOS:
 
 ```bash
-export VIRUSTOTAL_API_KEY="YOUR_KEY"
-export ABUSEIPDB_API_KEY="YOUR_KEY"
-export OTX_API_KEY="YOUR_KEY"
-export ANTHROPIC_API_KEY="YOUR_KEY"
+soc-agent rules check ./my-rules
 ```
 
-Windows PowerShell:
+Supported are field and keyword selections, wildcards, full condition logic and the common modifiers. Aggregations,
+`timeframe` and correlation rules are not. `rules check` lists every rule that cannot be used, with the reason.
 
-```powershell
-$env:VIRUSTOTAL_API_KEY="YOUR_KEY"
-$env:ABUSEIPDB_API_KEY="YOUR_KEY"
-$env:OTX_API_KEY="YOUR_KEY"
-$env:ANTHROPIC_API_KEY="YOUR_KEY"
+## Threat intelligence and privacy
+
+| Provider | Variable | Checks |
+| --- | --- | --- |
+| VirusTotal | `VIRUSTOTAL_API_KEY` | IPs, domains, hashes |
+| AbuseIPDB | `ABUSEIPDB_API_KEY` | IPs |
+| AlienVault OTX | `OTX_API_KEY` | IPs, domains |
+| Claude | `ANTHROPIC_API_KEY` | Summary and investigation |
+
+- Private addresses and internal domain names are never sent. Add your own internal domains to `SOC_INTERNAL_DOMAINS`.
+- `--offline` guarantees that nothing leaves the machine.
+- An indicator that could not be checked stays `unknown`. A failed lookup is never reported as clean.
+- Results are cached for 24 hours to save quota.
+
+All settings are described in [docs/configuration.md](docs/configuration.md).
+
+## Use from Python
+
+```python
+from soc_agent_toolkit import run_pipeline
+
+result = run_pipeline(open("alerts.json").read(), offline=True)
+for incident in result["incidents"]:
+    print(incident["priority_tier"], incident["title"], incident["recommended_actions"][0])
 ```
 
-**Never commit API keys, tokens, passwords, or secret `.env` files to GitHub.**
+## Limits
 
-## Offline Behavior
-
-External enrichment is optional. Without reputation API keys, unavailable reputation evidence is represented as `unknown`.
-
-Without Claude, the toolkit uses a deterministic offline incident-summary fallback so the core parsing, MITRE mapping, deduplication, triage, and scoring flow can continue without an AI API call.
-
-## Priority Model
-
-Alerts receive a score from **0–100** and one of four priority levels:
-
-```text
-P1 — Critical
-P2 — High
-P3 — Medium
-P4 — Low
-```
-
-The scoring model can incorporate factors such as alert severity, repeated occurrences, IOC reputation, MITRE ATT&CK matches, and asset criticality.
-
-## Project Structure
-
-```text
-soc-agent-toolkit/
-├── soc_agent_toolkit/
-│   ├── __init__.py
-│   ├── agent.py
-│   ├── cache.py
-│   ├── cli.py
-│   ├── config.py
-│   ├── enrichment.py
-│   ├── enrichment_async.py
-│   ├── logging_setup.py
-│   ├── mitre.py
-│   ├── models.py
-│   ├── parser.py
-│   ├── schemas.py
-│   ├── summarizer.py
-│   ├── triage.py
-│   └── tui.py
-├── tests/
-├── alerts.json
-├── pyproject.toml
-├── LICENSE
-├── .gitignore
-└── README.md
-```
-
-### Core modules
-
-| Module | Purpose |
-| --- | --- |
-| `parser.py` | Normalize JSON / CEF / syslog alerts |
-| `mitre.py` | MITRE ATT&CK technique mapping |
-| `enrichment.py` | IP / domain / hash reputation lookups |
-| `enrichment_async.py` | Concurrent enrichment |
-| `triage.py` | Deduplication and priority scoring |
-| `summarizer.py` | AI and offline incident summaries |
-| `schemas.py` | Tool definitions and dispatcher |
-| `agent.py` | End-to-end analysis pipeline and agentic loop |
-| `cli.py` | Command-line interface |
-| `tui.py` | Interactive Rich terminal interface |
-| `config.py` | Configurable scoring and toolkit settings |
+- Detection is as good as the logs and rules. No finding does not mean no intrusion.
+- Correlation is based on shared hosts, accounts and indicators within 4 hours. Slow attacks may be split up.
+- Everything is held in memory. As a guide, 50,000 events took about 30 seconds and 500 MB in a test.
+- On Windows, `watch` keeps the log file open, which can stop other programs from renaming it.
 
 ## Development
 
-Install development dependencies as needed for your environment, then run the test suite:
-
 ```bash
-pytest -q
+pip install -e ".[dev]"
 ```
 
-Useful validation commands:
-
 ```bash
-python -m compileall -q soc_agent_toolkit
-git diff --check
+pytest -q && ruff check . && mypy
 ```
 
-## Design Principles
+| Module | Purpose |
+| --- | --- |
+| `parser.py`, `timeutil.py`, `iocs.py` | Any log format to one alert schema |
+| `sigma.py`, `rules/` | Rule engine and bundled rules |
+| `mitre.py`, `data/` | ATT&CK mapping and technique catalog |
+| `triage.py`, `scoring.py` | Deduplication and explained scores |
+| `enrichment.py`, `cache.py` | Reputation lookups |
+| `correlate.py`, `playbook.py` | Incidents, attack chains, recommended actions |
+| `pipeline.py` | Puts the steps together |
+| `agent.py`, `summarizer.py` | Claude integration |
+| `report.py`, `export.py`, `cases.py`, `notify.py`, `watch.py` | Output and operations |
+| `cli.py`, `commands/`, `tui.py` | Command line |
 
-### Defensive by design
-
-The toolkit analyzes, enriches, prioritizes, and summarizes security events. It does not automatically block IP addresses, isolate endpoints, or modify production systems.
-
-### Evidence over guessing
-
-When reputation information is unavailable, the toolkit reports `unknown` instead of inventing a verdict.
-
-### Deterministic core
-
-The security pipeline is designed to remain inspectable and reproducible, while AI is used for analyst-facing natural-language summaries.
-
-### CLI-first
-
-The project is intended to fit naturally into terminal-based SOC workflows and automation pipelines.
-
-## Roadmap
-
-- Expand MITRE ATT&CK coverage
-- Add more threat-intelligence providers
-- Increase automated test coverage
-- Improve AI-assisted analyst workflows
-- Add richer operational documentation and examples
+To update the ATT&CK catalog, download the official dataset and run
+`python scripts/build_attack_catalog.py enterprise-attack.json`.
 
 ## Security
 
-Please do not use this project to access, scan, or modify systems without authorization.
-
-For security-sensitive issues, please avoid publishing credentials or exploit details in a public issue. Use the repository's supported private reporting path when available.
+Please report vulnerabilities privately through GitHub's security advisories, not in a public issue.
 
 ## License
 
-This project is licensed under the **MIT License**. See [LICENSE](LICENSE).
+[MIT](LICENSE). The technique catalog is © The MITRE Corporation, reproduced and distributed with the permission of
+The MITRE Corporation.
 
 ## Author
 
-**Maulana Yasyfa’u Al Azhiim Yudho Leksono**
-
-GitHub: https://github.com/ByteBreakerGhost-69
-
-Project: https://github.com/ByteBreakerGhost-69/soc-agent-toolkit
+**Maulana Yasyfa'u Al Azhiim Yudho Leksono** · [ByteBreakerGhost-69](https://github.com/ByteBreakerGhost-69)

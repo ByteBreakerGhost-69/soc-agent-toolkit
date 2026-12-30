@@ -1,0 +1,17 @@
+title: Registry Credential Hive Saved
+id: 8cba8c57-eaed-57ba-9cd7-ad45e02b303c
+status: test
+description: Saves the registry hives that contain local password hashes.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        CommandLine|re|i: 'reg(\.exe)?"?\s+(save|export)\s+"?(hklm|hkey_local_machine)\\(sam|security|system)\b'
+    condition: selection
+falsepositives:
+    - Backup scripts
+level: high
+tags:
+    - attack.t1003.002

@@ -1,0 +1,19 @@
+title: Autostart Entry in a Suspicious Folder
+id: 51e23709-4eb8-55fa-891c-5c93b86c450b
+status: test
+description: A program registers itself to start from a folder that malware likes to use.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: registry_set
+detection:
+    key:
+        TargetObject|contains: ['\CurrentVersion\Run\', '\CurrentVersion\RunOnce\']
+    value:
+        Details|contains: ['\AppData\Local\Temp\', '\Users\Public\', '\Windows\Temp\', 'powershell', 'mshta', 'wscript', 'rundll32']
+    condition: key and value
+falsepositives:
+    - Updaters that run from a temporary folder
+level: medium
+tags:
+    - attack.t1547.001

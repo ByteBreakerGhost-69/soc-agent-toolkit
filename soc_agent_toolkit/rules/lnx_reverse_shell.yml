@@ -1,0 +1,21 @@
+title: Reverse Shell Command
+id: dec0ccfa-6b53-5531-add2-42fe17d5fd62
+status: test
+description: A shell is connected to a remote host.
+author: SOC Agent Toolkit
+logsource:
+    product: linux
+detection:
+    keywords:
+        - '/dev/tcp/'
+        - 'bash -i >&'
+        - 'nc -e /bin'
+        - 'ncat -e /bin'
+        - 'socket.SOCK_STREAM);s.connect'
+        - 'mkfifo /tmp/'
+    condition: keywords
+falsepositives:
+    - Security testing
+level: critical
+tags:
+    - attack.t1059.004

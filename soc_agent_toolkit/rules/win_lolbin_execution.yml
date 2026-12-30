@@ -1,0 +1,23 @@
+title: Script Execution through a System Binary
+id: c1553f1e-1c17-5c62-8e8b-de49c090b442
+status: test
+description: Runs script content through a signed Windows binary to bypass application control.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    mshta:
+        CommandLine|contains: 'mshta'
+        CommandLine|re|i: '(https?:|javascript:|vbscript:)'
+    regsvr32:
+        CommandLine|contains|all: ['regsvr32', 'scrobj']
+    rundll32:
+        CommandLine|contains: 'rundll32'
+        CommandLine|re|i: '(javascript:|https?:)'
+    condition: 1 of them
+falsepositives:
+    - Unknown
+level: high
+tags:
+    - attack.t1218

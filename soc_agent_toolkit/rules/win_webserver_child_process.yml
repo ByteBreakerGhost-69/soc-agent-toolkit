@@ -1,0 +1,19 @@
+title: Web Server Starts a Shell
+id: 83ae47db-7171-532b-8c90-05ede33f4f25
+status: test
+description: A web server process starts a shell, which points to a web shell or an exploited application.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection:
+        ParentImage|endswith: ['\w3wp.exe', '\httpd.exe', '\nginx.exe', '\php-cgi.exe', '\tomcat.exe', '\tomcat9.exe']
+        Image|endswith: ['\cmd.exe', '\powershell.exe', '\pwsh.exe', '\whoami.exe', '\net.exe', '\net1.exe', '\bitsadmin.exe', '\certutil.exe']
+    condition: selection
+falsepositives:
+    - Web applications that call system commands by design
+level: critical
+tags:
+    - attack.t1505.003
+    - attack.t1190

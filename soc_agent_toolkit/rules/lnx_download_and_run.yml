@@ -1,0 +1,17 @@
+title: Script Downloaded and Run at Once
+id: d8bae679-ca41-5d8f-aed3-bbeead09cd94
+status: test
+description: Pipes a download straight into a shell.
+author: SOC Agent Toolkit
+logsource:
+    product: linux
+detection:
+    selection:
+        CommandLine|re|i: '\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b'
+    condition: selection
+falsepositives:
+    - Installers that are documented as curl | sh
+level: high
+tags:
+    - attack.t1105
+    - attack.t1059.004

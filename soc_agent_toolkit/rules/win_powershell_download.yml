@@ -1,0 +1,19 @@
+title: PowerShell Download Cradle
+id: 70ed6bae-0740-5017-8fdc-586d3f5e4016
+status: test
+description: PowerShell downloads content and runs it.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    download:
+        CommandLine|contains: ['DownloadString', 'DownloadFile', 'DownloadData', 'Invoke-WebRequest', 'iwr ', 'Net.WebClient', 'Start-BitsTransfer']
+    execute:
+        CommandLine|contains: ['IEX', 'Invoke-Expression', 'Start-Process', '-w hidden', '-windowstyle hidden', 'bypass']
+    condition: download and execute
+falsepositives:
+    - Software installers and administration scripts
+level: high
+tags:
+    - attack.t1059.001
+    - attack.t1105

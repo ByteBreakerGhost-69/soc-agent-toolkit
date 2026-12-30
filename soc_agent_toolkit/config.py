@@ -1,13 +1,9 @@
-"""
-config.py — Single place for tunables that used to be hardcoded scattered
-across the toolkit: model name, enrichment scoring weights, cache TTLs, and
-the MITRE dataset source. Everything here can be overridden via environment
-variables so ops can retune without touching source code.
-"""
+"""Every tunable in one place. Each value can be overridden with an environment variable."""
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 
 def _env_int(name: str, default: int) -> int:
@@ -24,81 +20,100 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# --- Claude model -----------------------------------------------------------
-# Was hardcoded as MODEL = "claude-sonnet-4-6" in both agent.py and
-# summarizer.py. Now one source of truth, overridable per-environment
-# (e.g. pin a specific dated snapshot in prod without a code change).
+def _data_dir() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return Path(base) / "soc-agent-toolkit"
+
+
+def _cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(base) / "soc-agent-toolkit"
+
+
+# --- Claude ----------------------------------------------------------------
 ANTHROPIC_MODEL = os.environ.get("SOC_TOOLKIT_MODEL", "claude-sonnet-4-6")
+AGENT_MAX_TURNS = _env_int("SOC_AGENT_MAX_TURNS", 12)
 
-# --- Enrichment scoring weights ---------------------------------------------
-# Rationale: reputation providers report on different scales, so we normalize
-# every provider to a 0-100 "malice score" before averaging them:
-#   - AbuseIPDB already reports 0-100 (abuseConfidenceScore) -> used as-is.
-#   - VirusTotal reports a raw vendor count (e.g. "12 vendors flagged this").
-#     VT_MALICIOUS_VOTE_WEIGHT (default 20) says "each flagging vendor is
-#     worth 20 points toward the 0-100 scale", i.e. 5 vendors flagging
-#     something = 100 (max malice). This is a deliberately conservative
-#     default: VT has 70+ vendors, so 5 independent flags is already a solid
-#     signal, but it's tunable per your false-positive tolerance.
-#   - OTX only reports how many threat-intel "pulses" reference the IOC, not
-#     a malice score. OTX_PULSE_WEIGHT (default 10) says "each pulse is worth
-#     10 points", capped at 100.
+# --- Threat-intelligence verdicts (0-100 malice score) -----------------------
+# Each VirusTotal engine that flags an IOC is worth this many points.
 VT_MALICIOUS_VOTE_WEIGHT = _env_int("SOC_VT_VOTE_WEIGHT", 20)
+# OTX pulses say "somebody mentioned this", not "this is bad": popular benign
+# services appear in many pulses. OTX alone can therefore never exceed the cap.
 OTX_PULSE_WEIGHT = _env_int("SOC_OTX_PULSE_WEIGHT", 10)
-
-# Verdict thresholds applied to the averaged 0-100 score.
+OTX_SCORE_CAP = _env_int("SOC_OTX_SCORE_CAP", 30)
 VERDICT_MALICIOUS_THRESHOLD = _env_int("SOC_VERDICT_MALICIOUS_THRESHOLD", 50)
 VERDICT_SUSPICIOUS_THRESHOLD = _env_int("SOC_VERDICT_SUSPICIOUS_THRESHOLD", 20)
-
-# File-hash verdicts use raw vendor counts directly (VT gives an exact
-# malicious-vendor count for files, unlike the vote-weighted IP/domain score).
 HASH_MALICIOUS_VENDOR_COUNT = _env_int("SOC_HASH_MALICIOUS_VENDORS", 3)
 HASH_SUSPICIOUS_VENDOR_COUNT = _env_int("SOC_HASH_SUSPICIOUS_VENDORS", 1)
 
-# --- Triage scoring weights ---------------------------------------------
-# Base severity (0-10) is scaled to a 0-60 contribution -> SEVERITY_WEIGHT=6.
-SEVERITY_WEIGHT = _env_int("SOC_SEVERITY_WEIGHT", 6)
-# Each repeat occurrence beyond the first adds this many points, capped.
-REPEAT_OCCURRENCE_POINTS = _env_int("SOC_REPEAT_OCCURRENCE_POINTS", 3)
-REPEAT_OCCURRENCE_CAP = _env_int("SOC_REPEAT_OCCURRENCE_CAP", 20)
-# Each malicious/suspicious enriched IOC on the alert adds this many points
-# per point of VERDICT_BOOST (see triage.VERDICT_BOOST).
-ENRICHMENT_BOOST_MULTIPLIER = _env_int("SOC_ENRICHMENT_BOOST_MULTIPLIER", 2)
-# Flat bonus for matching a known ATT&CK technique (signal it's not noise).
-MITRE_MATCH_BONUS = _env_int("SOC_MITRE_MATCH_BONUS", 5)
+# --- Priority score: maximum points per factor (see scoring.py) --------------
+SCORE_SEVERITY_MAX = _env_int("SOC_SCORE_SEVERITY_MAX", 50)
+SCORE_TECHNIQUE_MAX = _env_int("SOC_SCORE_TECHNIQUE_MAX", 20)
+SCORE_INTEL_MAX = _env_int("SOC_SCORE_INTEL_MAX", 20)
+SCORE_SIGMA_MAX = _env_int("SOC_SCORE_SIGMA_MAX", 15)
+SCORE_REPEAT_MAX = _env_int("SOC_SCORE_REPEAT_MAX", 10)
+SCORE_ASSET_MAX = _env_int("SOC_SCORE_ASSET_MAX", 25)
 
-# Priority tier cutoffs on the final 0-100 score.
-TIER_P1_THRESHOLD = _env_int("SOC_TIER_P1", 80)
-TIER_P2_THRESHOLD = _env_int("SOC_TIER_P2", 55)
-TIER_P3_THRESHOLD = _env_int("SOC_TIER_P3", 30)
+TIER_P1_THRESHOLD = _env_int("SOC_TIER_P1", 75)
+TIER_P2_THRESHOLD = _env_int("SOC_TIER_P2", 50)
+TIER_P3_THRESHOLD = _env_int("SOC_TIER_P3", 25)
 
-# --- Caching -----------------------------------------------------------
-# In-memory TTL cache for enrichment lookups, to avoid re-hitting rate-limited
-# reputation APIs for the same IOC within a run/session.
-ENRICHMENT_CACHE_TTL_SECONDS = _env_int("SOC_ENRICHMENT_CACHE_TTL", 3600)
-REDIS_URL = os.environ.get("SOC_REDIS_URL")  # optional; falls back to in-memory if unset
-
-# --- Deduplication -----------------------------------------------------
-# Alerts with the same (signature, src_ip, dest_ip) fingerprint are only
-# grouped together if they fall within this time window; otherwise they're
-# treated as separate incidents (e.g. brute force today vs. same pairing a
-# month ago shouldn't be silently merged).
+# --- Deduplication and correlation -------------------------------------------
 DEDUP_TIME_WINDOW_MINUTES = _env_int("SOC_DEDUP_WINDOW_MINUTES", 60)
-# Fuzzy-match threshold (0-1, difflib ratio) for treating two differently
-# worded signatures as "the same alert type" during dedup.
 DEDUP_FUZZY_SIGNATURE_THRESHOLD = _env_float("SOC_DEDUP_FUZZY_THRESHOLD", 0.90)
+# This many failed logins in one group are a brute force; against this many
+# different accounts, a password spray.
+BRUTE_FORCE_THRESHOLD = _env_int("SOC_BRUTE_FORCE_THRESHOLD", 5)
+SPRAY_USER_THRESHOLD = _env_int("SOC_SPRAY_USER_THRESHOLD", 5)
+# Alerts that share a host, account or IOC join one incident when they are at
+# most this far apart.
+CORRELATION_WINDOW_MINUTES = _env_int("SOC_CORRELATION_WINDOW_MINUTES", 240)
 
-# --- MITRE ATT&CK dataset ------------------------------------------------
+# --- Enrichment I/O ----------------------------------------------------------
+ENRICHMENT_CACHE_TTL_SECONDS = _env_int("SOC_ENRICHMENT_CACHE_TTL", 24 * 3600)
+ENRICHMENT_CACHE_PATH = os.environ.get("SOC_ENRICHMENT_CACHE_PATH", str(_cache_dir() / "enrichment.db"))
+CACHE_BACKEND = os.environ.get("SOC_CACHE_BACKEND", "sqlite")  # sqlite | memory
+REDIS_URL = os.environ.get("SOC_REDIS_URL")
+ASYNC_ENRICHMENT_CONCURRENCY = _env_int("SOC_ASYNC_CONCURRENCY", 10)
+HTTP_TIMEOUT_SECONDS = _env_int("SOC_HTTP_TIMEOUT", 10)
+# Domains under these suffixes are never sent to external providers.
+INTERNAL_DOMAIN_SUFFIXES = tuple(
+    s.strip().lower().lstrip(".")
+    for s in os.environ.get(
+        "SOC_INTERNAL_DOMAINS", "local,localdomain,localhost,internal,intranet,lan,corp,home,arpa,test,invalid"
+    ).split(",")
+    if s.strip()
+)
+
+# --- MITRE ATT&CK dataset (only downloaded for --stix-mitre) -------------------
 MITRE_STIX_URL = os.environ.get(
     "SOC_MITRE_STIX_URL",
     "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json",
 )
-MITRE_CACHE_PATH = os.environ.get(
-    "SOC_MITRE_CACHE_PATH",
-    os.path.expanduser("~/.cache/soc-agent-toolkit/mitre.json"),
-)
-MITRE_CACHE_TTL_SECONDS = _env_int("SOC_MITRE_CACHE_TTL", 7 * 24 * 3600)  # 1 week
+MITRE_CACHE_PATH = os.environ.get("SOC_MITRE_CACHE_PATH", str(_cache_dir() / "mitre.json"))
+MITRE_CACHE_TTL_SECONDS = _env_int("SOC_MITRE_CACHE_TTL", 7 * 24 * 3600)
 
-# --- Async enrichment -----------------------------------------------------
-ASYNC_ENRICHMENT_CONCURRENCY = _env_int("SOC_ASYNC_CONCURRENCY", 10)
-HTTP_TIMEOUT_SECONDS = _env_int("SOC_HTTP_TIMEOUT", 10)
+# --- Cases and notifications ---------------------------------------------------
+CASES_DB_PATH = os.environ.get("SOC_CASES_DB", str(_data_dir() / "cases.db"))
+
+API_KEY_VARS = {
+    "virustotal": "VIRUSTOTAL_API_KEY",
+    "abuseipdb": "ABUSEIPDB_API_KEY",
+    "otx": "OTX_API_KEY",
+    "claude": "ANTHROPIC_API_KEY",
+}
+
+
+def configured_integrations() -> dict[str, bool]:
+    """Which integrations have an API key, read at call time."""
+    return {name: bool(os.environ.get(var)) for name, var in API_KEY_VARS.items()}
+
+
+def as_dict() -> dict[str, object]:
+    """All tunables as lower-case JSON-friendly keys, without credentials."""
+    hidden = {"REDIS_URL", "API_KEY_VARS"}
+    return {
+        name.lower(): list(value) if isinstance(value, tuple) else value
+        for name, value in sorted(globals().items())
+        if name.isupper() and name not in hidden
+    }

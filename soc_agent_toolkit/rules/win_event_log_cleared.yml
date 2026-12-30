@@ -1,0 +1,22 @@
+title: Windows Event Log Cleared
+id: c92f6983-d7db-5571-8254-84e9311845ee
+status: test
+description: Clears an event log, usually to remove traces.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    security:
+        EventID: 1102
+        Channel: 'Security'
+    system:
+        EventID: 104
+        Channel: 'System'
+    command:
+        CommandLine|re|i: '(wevtutil(\.exe)?"?\s+(cl|clear-log)\b|Clear-EventLog|Remove-EventLog)'
+    condition: 1 of them
+falsepositives:
+    - Imaging or preparation of new machines
+level: high
+tags:
+    - attack.t1685.005

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soc-agent-toolkit"
-version = "0.1.2"
-description = "AI-assisted SOC alert triage and incident analysis toolkit"
+version = "0.2.0"
+description = "Turn raw security logs into prioritized, explained incidents: Sigma, MITRE ATT&CK, correlation, threat intel and AI investigation"
 readme = "README.md"
 requires-python = ">=3.10"
 
@@ -23,12 +23,15 @@ keywords = [
     "threat-detection",
     "mitre-attack",
     "ioc",
+    "sigma",
+    "siem",
+    "threat-intelligence",
     "ai",
     "cli",
 ]
 
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Information Technology",
     "Topic :: Security",
     "Topic :: System :: Monitoring",
@@ -36,24 +39,61 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
 ]
 
 dependencies = [
     "requests>=2.31",
-    "anthropic>=0.40",
+    "anthropic>=0.100",
     "httpx>=0.27",
     "python-dateutil>=2.9",
-    "rich>=15.0.0",
+    "pyyaml>=6.0",
+    "rich>=13.7",
 ]
+
+[project.optional-dependencies]
+redis = ["redis>=5.0"]
+dev = ["pytest>=8.0", "ruff>=0.8", "mypy>=1.13", "types-PyYAML", "types-requests", "types-python-dateutil"]
 
 [project.urls]
 Homepage = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit"
 Repository = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit"
 Issues = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/issues"
+Changelog = "https://github.com/ByteBreakerGhost-69/soc-agent-toolkit/blob/main/CHANGELOG.md"
 
 [project.scripts]
 soc-agent = "soc_agent_toolkit.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["soc_agent_toolkit*"]
+
+[tool.setuptools.package-data]
+soc_agent_toolkit = ["data/*.json", "rules/*.yml", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error::DeprecationWarning:soc_agent_toolkit"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "BLE", "RUF"]
+ignore = [
+    "E501",    # long regular expressions and rule tables read better on one line
+    "RUF001",  # typographic characters are intentional in reports
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"scripts/*" = ["S"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["soc_agent_toolkit"]
+check_untyped_defs = true

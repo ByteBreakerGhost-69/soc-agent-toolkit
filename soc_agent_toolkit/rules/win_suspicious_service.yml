@@ -1,0 +1,20 @@
+title: Service with Suspicious Command
+id: 222e9ff9-7b78-56af-a78d-bc2503dace80
+status: test
+description: A new service runs a shell or a binary from a folder that users can write to.
+author: SOC Agent Toolkit
+logsource:
+    product: windows
+detection:
+    event:
+        EventID: [7045, 4697]
+    imagepath:
+        ImagePath|contains: ['powershell', 'cmd.exe /c', 'cmd /c', '%COMSPEC%', '\Users\Public\', '\Windows\Temp\', '\AppData\', 'ADMIN$', '\\127.0.0.1\']
+    filename:
+        ServiceFileName|contains: ['powershell', 'cmd.exe /c', 'cmd /c', '%COMSPEC%', '\Users\Public\', '\Windows\Temp\', '\AppData\', 'ADMIN$', '\\127.0.0.1\']
+    condition: event and (imagepath or filename)
+falsepositives:
+    - Badly packaged software
+level: high
+tags:
+    - attack.t1543.003

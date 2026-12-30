@@ -1,443 +1,188 @@
-"""
-triage.py — Deduplicate, score, and prioritize normalized alerts.
-
-Dedup (item #9 from the review): the original version grouped alerts purely
-by an exact (signature, src_ip, dest_ip) fingerprint, which has two gaps:
-  1. Two alerts with the same fingerprint but weeks apart get silently
-     merged into one "occurrence_count=2" alert, hiding that it's actually a
-     fresh, unrelated incident.
-  2. Two alerts that are obviously the same kind of event but have slightly
-     different signature text (e.g. "SSH Brute Force" vs
-     "SSH Brute-Force Attempt" from two different sensors) are treated as
-     completely separate alerts.
-
-dedup_alerts() groups by (src_ip, dest_ip) + fuzzy-matched signature and
-requires timestamps to fall within config.DEDUP_TIME_WINDOW_MINUTES of the
-group's most recent member.
-
-Alerts with unparseable timestamps are conservatively treated as outside the
-window unless both timestamps are unavailable.
-
-Scoring weights live in config.py. Threat-intelligence verdicts and enrichment
-confidence contribute to the final priority score.
-"""
+"""Deduplicate, score and rank alerts."""
 
 from __future__ import annotations
 
 import difflib
-from datetime import datetime
+import hashlib
+import re
+from collections import Counter
+from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from . import config
+from .enrichment import summarize_intel
+from .iocs import merge_iocs
 from .logging_setup import get_logger
+from .mitre import technique
+from .scoring import score_alert, tier_for
+from .timeutil import parse_timestamp, to_iso
 
 logger = get_logger(__name__)
 
-VERDICT_BOOST = {
-    "malicious": 4,
-    "suspicious": 2,
-    "clean": 0,
-    "unknown": 0,
-    "private/internal": 0,
-}
-
-CONFIDENCE_BONUS = {
-    "strong": 6,
-    "mixed": 3,
-    "weak": 1,
-    "unknown": 0,
-}
-
-_TIMESTAMP_FORMATS = (
-    "%Y-%m-%dT%H:%M:%S.%f%z",
-    "%Y-%m-%dT%H:%M:%S%z",
-    "%Y-%m-%dT%H:%M:%S.%fZ",
-    "%Y-%m-%dT%H:%M:%SZ",
-    "%Y-%m-%dT%H:%M:%S",
-    "%Y-%m-%d %H:%M:%S",
-    "%b %d %H:%M:%S",
-    "%b %d, %Y @ %H:%M:%S.%f",
-)
+MAX_RELATED_IDS = 100
+# Signatures that say nothing about what happened; the message decides instead.
+_GENERIC_SIGNATURES = {"unspecified", "unknown", "alert", "event", "generic", "log", ""}
 
 
-def _try_parse_timestamp(value: str | None) -> datetime | None:
-    """Best-effort timestamp parsing across common alert timestamp formats."""
-    if not value:
-        return None
-
-    try:
-        from dateutil import parser as dateutil_parser
-
-        return dateutil_parser.parse(value)
-    except ImportError:
-        pass
-    except (ValueError, OverflowError):
-        return None
-
-    for fmt in _TIMESTAMP_FORMATS:
-        try:
-            return datetime.strptime(value, fmt)
-        except ValueError:
-            continue
-
-    return None
+def alert_signature(alert: dict[str, Any]) -> str:
+    signature = str(alert.get("signature") or "").strip()
+    if signature.lower() in _GENERIC_SIGNATURES:
+        return str(alert.get("message") or alert.get("raw") or signature)[:120]
+    return signature
 
 
-def _signatures_match(sig_a: str, sig_b: str) -> bool:
-    """Return True when signatures are identical or sufficiently similar."""
-    if sig_a == sig_b:
+def _command_shape(alert: dict[str, Any]) -> str:
+    """The command line without its numbers: a PID may differ, the command may not."""
+    return re.sub(r"\d+", "#", str(alert.get("command_line") or "")).lower()
+
+
+def fingerprint(alert: dict[str, Any]) -> str:
+    """Identity of "the same thing happening in the same place", stable across runs."""
+    parts = [alert_signature(alert).lower(), _command_shape(alert)]
+    parts += [str(alert.get(k) or "") for k in ("src_ip", "dest_ip", "host")]
+    return hashlib.sha256("|".join(parts).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+@lru_cache(maxsize=65536)
+def _similar(a: str, b: str, threshold: float) -> bool:
+    if a == b:
         return True
-
-    ratio = difflib.SequenceMatcher(
-        None,
-        sig_a.lower(),
-        sig_b.lower(),
-    ).ratio()
-
-    return ratio >= config.DEDUP_FUZZY_SIGNATURE_THRESHOLD
-
-
-def _within_window(
-    ts_a: datetime | None,
-    ts_b: datetime | None,
-    window_minutes: int,
-) -> bool:
-    """
-    Determine whether two timestamps are close enough for deduplication.
-
-    Both timestamps missing:
-        Assume same batch and allow merge.
-
-    Only one timestamp missing:
-        Do not merge conservatively.
-
-    Timezone-aware vs naive:
-        Do not merge because subtraction is ambiguous.
-    """
-    if ts_a is None and ts_b is None:
-        return True
-
-    if ts_a is None or ts_b is None:
+    # "Event 4624" and "Event 4625", or two CVEs, read alike but are not alike.
+    if re.findall(r"\d+", a) != re.findall(r"\d+", b):
         return False
+    matcher = difflib.SequenceMatcher(None, a, b)
+    return matcher.quick_ratio() >= threshold and matcher.ratio() >= threshold
 
-    try:
-        delta = abs((ts_a - ts_b).total_seconds())
-    except TypeError:
-        return False
 
-    return delta <= window_minutes * 60
+class _Group:
+    def __init__(self, alert: dict[str, Any], when: datetime | None) -> None:
+        self.signature = alert_signature(alert).lower()
+        self.members = [alert]
+        self.last = when
+
+    def accepts(self, signature: str, when: datetime | None, window: timedelta, threshold: float) -> bool:
+        if (self.last is None) != (when is None):
+            return False
+        if self.last is not None and when is not None and when - self.last > window:
+            return False
+        return _similar(self.signature, signature, threshold)
+
+    def add(self, alert: dict[str, Any], when: datetime | None) -> None:
+        self.members.append(alert)
+        self.last = when
+
+    def merged(self) -> dict[str, Any]:
+        """One alert for the group: the most severe member plus everybody's evidence."""
+        members = self.members
+        lead = dict(max(members, key=lambda a: a.get("severity", 0)))
+        times = sorted(t for t in (parse_timestamp(a.get("timestamp")) for a in members) if t)
+        users = Counter(a["user"] for a in members if a.get("user"))
+        lead.update(
+            occurrence_count=len(members),
+            first_seen=to_iso(times[0]) if times else None,
+            last_seen=to_iso(times[-1]) if times else None,
+            related_ids=[a["id"] for a in members if a.get("id") is not None][:MAX_RELATED_IDS],
+            users=[user for user, _ in users.most_common(50)],
+            user_count=len(users),
+        )
+        if len(members) > 1:
+            if any("iocs" in a for a in members):
+                lead["iocs"] = merge_iocs(*(a.get("iocs") or {} for a in members))
+            lead["mitre"] = list({t["technique_id"]: t for a in members for t in a.get("mitre") or []}.values())
+            lead["sigma"] = list({hit["id"]: hit for a in members for hit in a.get("sigma") or []}.values())
+        lead["fingerprint"] = fingerprint(lead)
+        return lead
 
 
 def dedup_alerts(
-    alerts: list[dict],
+    alerts: list[dict[str, Any]],
     time_window_minutes: int | None = None,
     fuzzy_threshold: float | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
+    """Merge alerts with the same endpoints and (nearly) the same signature.
+
+    Alerts join a group while each one follows the previous within the window.
+    Alerts with and without a timestamp are never merged with each other.
     """
-    Group alerts by (src_ip, dest_ip) + fuzzy-matched signature.
-
-    Matching alerts are merged only when timestamps fall within the configured
-    time window.
-
-    Returns representative alerts with:
-        occurrence_count
-        first_seen
-        last_seen
-        related_ids
-    """
-    time_window_minutes = (
-        time_window_minutes
-        if time_window_minutes is not None
-        else config.DEDUP_TIME_WINDOW_MINUTES
+    window = timedelta(
+        minutes=config.DEDUP_TIME_WINDOW_MINUTES if time_window_minutes is None else time_window_minutes
     )
+    threshold = config.DEDUP_FUZZY_SIGNATURE_THRESHOLD if fuzzy_threshold is None else fuzzy_threshold
 
-    fuzzy_threshold = (
-        fuzzy_threshold
-        if fuzzy_threshold is not None
-        else config.DEDUP_FUZZY_SIGNATURE_THRESHOLD
-    )
-
-    buckets: dict[tuple, list[dict[str, Any]]] = {}
-
-    for alert in alerts:
-        key = (
-            alert.get("src_ip"),
-            alert.get("dest_ip"),
-        )
-
-        ts = _try_parse_timestamp(alert.get("timestamp"))
-        sig = alert.get("signature", "")
-
+    timed = [(alert, parse_timestamp(alert.get("timestamp"))) for alert in alerts]
+    timed.sort(key=lambda pair: (pair[1] is None, pair[1].timestamp() if pair[1] else 0))
+    buckets: dict[tuple[Any, ...], list[_Group]] = {}
+    groups: list[_Group] = []
+    for alert, when in timed:
+        key = tuple(alert.get(k) for k in ("src_ip", "src_host", "dest_ip", "dest_host", "host"))
+        key += (_command_shape(alert),)
         bucket = buckets.setdefault(key, [])
-        placed = False
-
-        for group in bucket:
-            if (
-                _signatures_match(group["signature"], sig)
-                and _within_window(
-                    group["last_ts"],
-                    ts,
-                    time_window_minutes,
-                )
-            ):
-                group["members"].append(alert)
-
-                if ts is not None and (
-                    group["last_ts"] is None
-                    or ts > group["last_ts"]
-                ):
-                    group["last_ts"] = ts
-
-                placed = True
+        signature = alert_signature(alert).lower()
+        for group in reversed(bucket):
+            if group.accepts(signature, when, window, threshold):
+                group.add(alert, when)
                 break
-
-        if not placed:
-            bucket.append(
-                {
-                    "signature": sig,
-                    "last_ts": ts,
-                    "members": [alert],
-                }
-            )
-
-    deduped = []
-
-    for bucket in buckets.values():
-        for group in bucket:
-            members = group["members"]
-            rep = dict(members[0])
-
-            timestamps = [
-                m.get("timestamp")
-                for m in members
-                if m.get("timestamp")
-            ]
-
-            rep["occurrence_count"] = len(members)
-            rep["first_seen"] = min(timestamps) if timestamps else None
-            rep["last_seen"] = max(timestamps) if timestamps else None
-            rep["related_ids"] = [
-                m["id"]
-                for m in members
-                if m.get("id") is not None
-            ]
-
-            deduped.append(rep)
-
-    logger.info(
-        "dedup_alerts: %d raw -> %d deduped "
-        "(window=%dm, fuzzy>=%.2f)",
-        len(alerts),
-        len(deduped),
-        time_window_minutes,
-        fuzzy_threshold,
-    )
-
-    return deduped
+        else:
+            group = _Group(alert, when)
+            bucket.append(group)
+            groups.append(group)
+    logger.info("Deduplicated %d alert(s) into %d", len(alerts), len(groups))
+    return [group.merged() for group in groups]
 
 
-def _iter_enrichment_results(value: object):
-    """Yield normalized enrichment result dictionaries from nested structures."""
-    if isinstance(value, dict):
-        if "verdict" in value:
-            yield value
-            return
-
-        for nested in value.values():
-            yield from _iter_enrichment_results(nested)
-
-    elif isinstance(value, list):
-        for nested in value:
-            yield from _iter_enrichment_results(nested)
+_FAILED_LOGIN_RE = re.compile(
+    r"failed (?:log[io]n|password|publickey|auth)|(?:log[io]n|auth\w*) fail|invalid (?:user|password)"
+    r"|pre-authentication failed|consolelogin failed",
+    re.IGNORECASE,
+)
+_SUCCESS_LOGIN_RE = re.compile(
+    r"successful log[io]n|accepted (?:password|publickey)|log[io]n success|consolelogin$", re.IGNORECASE
+)
 
 
-def enrichment_confidence(enrichment: dict) -> dict:
+def is_failed_login(alert: dict[str, Any]) -> bool:
+    return bool(_FAILED_LOGIN_RE.search(str(alert.get("signature") or "")))
+
+
+def is_successful_login(alert: dict[str, Any]) -> bool:
+    return bool(_SUCCESS_LOGIN_RE.search(str(alert.get("signature") or "")))
+
+
+def detect_login_attacks(alerts: list[dict[str, Any]]) -> None:
+    """Recognize brute force and password spraying in repeated login failures.
+
+    Single failures are noise; the pattern only exists after deduplication.
     """
-    Estimate confidence from normalized threat-intelligence verdicts.
-
-    Returns:
-        result_count: Number of normalized enrichment results found.
-        malicious_count: Number of malicious results.
-        suspicious_count: Number of suspicious results.
-        consensus: Overall consensus strength.
-        confidence: Confidence score from 0.0 to 1.0.
-    """
-    results = list(_iter_enrichment_results(enrichment))
-
-    result_count = len(results)
-
-    providers = sorted(
-        {
-            provider
-            for result in results
-            for provider in result.get("providers_used", [])
-        }
-    )
-
-    provider_count = len(providers)
-
-    malicious_count = sum(
-        1
-        for result in results
-        if result.get("verdict") == "malicious"
-    )
-
-    suspicious_count = sum(
-        1
-        for result in results
-        if result.get("verdict") == "suspicious"
-    )
-
-    if result_count == 0:
-        return {
-            "result_count": 0,
-            "provider_count": 0,
-            "providers": [],
-            "malicious_count": 0,
-            "suspicious_count": 0,
-            "consensus": "unknown",
-            "confidence": 0.0,
-        }
-
-    positive_count = malicious_count + suspicious_count
-    confidence = positive_count / result_count
-
-    if malicious_count == 0 and suspicious_count == 0:
-        consensus = "unknown"
-    elif malicious_count == result_count:
-        consensus = "strong"
-    elif malicious_count >= 2 and malicious_count > suspicious_count:
-        consensus = "strong"
-    else:
-        consensus = "mixed"
-
-    return {
-        "result_count": result_count,
-        "provider_count": provider_count,
-        "providers": providers,
-        "malicious_count": malicious_count,
-        "suspicious_count": suspicious_count,
-        "consensus": consensus,
-        "confidence": round(confidence, 3),
-    }
-
-def score_alert(
-    alert: dict,
-    asset_criticality: dict[str, int] | None = None,
-) -> int:
-    """
-    Compute a 0-100 priority score for a single deduped alert.
-
-    Score components:
-      - alert severity
-      - repeated occurrences
-      - threat-intelligence verdicts
-      - enrichment confidence/consensus
-      - MITRE ATT&CK match
-      - asset criticality
-    """
-    asset_criticality = asset_criticality or {}
-
-    score = alert.get("severity", 5) * config.SEVERITY_WEIGHT
-
-    occurrences = alert.get("occurrence_count", 1)
-
-    if occurrences > 1:
-        score += min(
-            config.REPEAT_OCCURRENCE_CAP,
-            (occurrences - 1) * config.REPEAT_OCCURRENCE_POINTS,
-        )
-
-    enrichment = alert.get("enrichment", {})
-
-    for field_data in _iter_enrichment_results(enrichment):
-        verdict = field_data.get("verdict", "unknown")
-
-        score += (
-            VERDICT_BOOST.get(verdict, 0)
-            * config.ENRICHMENT_BOOST_MULTIPLIER
-        )
-
-    confidence = enrichment_confidence(enrichment)
-
-    score += CONFIDENCE_BONUS.get(
-        confidence["consensus"],
-        0,
-    )
-
-    if alert.get("mitre"):
-        score += config.MITRE_MATCH_BONUS
-
-    for field_name in ("src_ip", "dest_ip", "source"):
-        val = alert.get(field_name)
-
-        if val and val in asset_criticality:
-            score += asset_criticality[val]
-
-    return max(0, min(100, score))
+    for alert in alerts:
+        count = alert.get("occurrence_count", 1)
+        if count < config.BRUTE_FORCE_THRESHOLD or not is_failed_login(alert):
+            continue
+        users = alert.get("user_count", 0)
+        spraying = users >= config.SPRAY_USER_THRESHOLD
+        entry = technique("T1110.003" if spraying else "T1110")
+        if entry and not any(t["technique_id"].startswith("T1110") for t in alert.get("mitre") or []):
+            alert["mitre"] = [entry, *(alert.get("mitre") or [])]
+        alert["severity"] = max(alert.get("severity", 0), 7)
+        alert["derived"] = f"{count} failed logins" + (f" against {users} accounts" if spraying else "")
 
 
 def triage_alerts(
-    alerts: list[dict],
+    alerts: list[dict[str, Any]],
     asset_criticality: dict[str, int] | None = None,
     dedup: bool = True,
 ) -> list[dict[str, Any]]:
-    """
-    Full triage pass: dedup -> score -> confidence -> sort.
-
-    Adds:
-        priority_score
-        priority_tier
-        enrichment_confidence
-    """
-    working = (
-        dedup_alerts(alerts)
-        if dedup
-        else [dict(a) for a in alerts]
-    )
-
-    for a in working:
-        s = score_alert(
-            a,
-            asset_criticality,
-        )
-
-        a["priority_score"] = s
-
-        a["priority_tier"] = (
-            "P1"
-            if s >= config.TIER_P1_THRESHOLD
-            else "P2"
-            if s >= config.TIER_P2_THRESHOLD
-            else "P3"
-            if s >= config.TIER_P3_THRESHOLD
-            else "P4"
-        )
-
-        a["enrichment_confidence"] = enrichment_confidence(
-            a.get("enrichment", {})
-        )
-
-        confidence = a["enrichment_confidence"]
-
-        a["threat_intelligence"] = {
-            "verdict": (
-                "malicious"
-                if confidence["malicious_count"] > 0
-                else "suspicious"
-                if confidence["suspicious_count"] > 0
-                else "unknown"
-            ),
-            "confidence": confidence["confidence"],
-            "consensus": confidence["consensus"],
-            "result_count": confidence["result_count"],
-            "provider_count": confidence["provider_count"],
-            "providers": confidence["providers"],
-        }
-
-    working.sort(
-        key=lambda a: a["priority_score"],
-        reverse=True,
-    )
-
+    """Deduplicate, score and sort, most urgent first."""
+    assets = {str(name).lower(): weight for name, weight in (asset_criticality or {}).items()}
+    if dedup:
+        working = dedup_alerts(alerts)
+        detect_login_attacks(working)
+    else:
+        working = [dict(alert) for alert in alerts]
+    for alert in working:
+        alert.setdefault("fingerprint", fingerprint(alert))
+        alert["threat_intel"] = summarize_intel(alert.get("enrichment") or {})
+        alert["priority_score"], alert["score_breakdown"] = score_alert(alert, assets)
+        alert["priority_tier"] = tier_for(alert["priority_score"])
+    working.sort(key=lambda a: (-a["priority_score"], a.get("first_seen") or ""))
     return working
